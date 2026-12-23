@@ -515,6 +515,7 @@ app.whenReady().then(() => {
   handle('xp:skillUnqueue', ({ code } = {}) => world.xpSkillUnqueue({ store, code }));
   handle('xp:skillReset', () => world.xpSkillReset({ store }));
   handle('xp:skillCap', ({ allowOverCap } = {}) => world.xpSkillCap({ store, allowOverCap }));
+  handle('xp:setMode', ({ mode } = {}) => world.xpSetMode({ store, mode }));
   handle('xp:skillApply', () => {
     const r = world.xpSkillApply({ store, settings: store.getSettings() });
     logActivity(`habilidades aplicadas en la partida : ${(r.result?.changes || []).join(', ')}`);

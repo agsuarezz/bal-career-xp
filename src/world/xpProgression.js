@@ -74,9 +74,38 @@ const SKILL_CATALOG = Object.keys(SKILL_META)
 const VALID_SKILL_CODES = new Set(SKILL_CATALOG.map((s) => s.code));
 const SKILL_BY_CODE = new Map(SKILL_CATALOG.map((s) => [s.code, s]));
 
+// 3 modos de progresión y ganancia de XP seleccionables desde la app.
+const XP_MODES = {
+  realista: {
+    id: 'realista',
+    label: 'Realista',
+    gainMult: 0.65,
+    costMult: 1.20,
+    desc: 'Progresión lenta y exigente para carreras largas.',
+  },
+  normal: {
+    id: 'normal',
+    label: 'Normal',
+    gainMult: 1.0,
+    costMult: 1.0,
+    desc: 'Equilibrio estándar entre rendimiento y mejora.',
+  },
+  arcade: {
+    id: 'arcade',
+    label: 'Arcade',
+    gainMult: 1.65,
+    costMult: 0.75,
+    desc: 'Progresión rápida y divertida con costes reducidos.',
+  },
+};
+const XP_MODE_LIST = [XP_MODES.realista, XP_MODES.normal, XP_MODES.arcade];
+const DEFAULT_XP_MODE = 'normal';
+const modeOf = (mode) => XP_MODES[mode] || XP_MODES[DEFAULT_XP_MODE];
+
 // Coste caro progresivo para aprender una habilidad especial:
-// escala según cuántas habilidades tienes ya + tu media (OVR), redondeado a múltiplos de 25 XP.
-function skillUpgradeCost(ovr, ownedCount = 0) {
+// escala según cuántas habilidades tienes ya + tu media (OVR) + modo de XP, redondeado a múltiplos de 25 XP.
+function skillUpgradeCost(ovr, ownedCount = 0, mode = DEFAULT_XP_MODE) {
+  const m = modeOf(mode);
   const n = Math.max(0, Number(ownedCount) || 0);
   const base = n <= 2 ? 450
     : n <= 5 ? 650
@@ -84,7 +113,7 @@ function skillUpgradeCost(ovr, ownedCount = 0) {
         : n === 9 ? 1200
           : 1200 + (n - 9) * 200;
   const ovrFactor = Math.pow(1.04, Math.max(0, (Number(ovr) || 70) - 70));
-  return Math.max(450, Math.round((base * ovrFactor) / 25) * 25);
+  return Math.max(200, Math.round((base * ovrFactor * m.costMult) / 25) * 25);
 }
 
 // Pesos aproximados estilo PES/FL para estimar la media (OVR) según la posición del jugador.
@@ -129,28 +158,30 @@ function estimateOverall(abilities, position = 'AC') {
 // - Media 85, atributo 85 -> 575 XP
 // - Media 90, atributo 90 -> 1130 XP
 // - Media 95, atributo 95 -> 1860 XP
-function upgradeCost(ovr, currentVal) {
+function upgradeCost(ovr, currentVal, mode = DEFAULT_XP_MODE) {
   if (currentVal >= MAX_ABILITY) return null;
+  const m = modeOf(mode);
   const ovrFactor = Math.pow(1.105, Math.max(0, (Number(ovr) || 65) - 65));
   const statFactor = currentVal >= 90 ? 1.55
     : currentVal >= 85 ? 1.30
-    : currentVal >= 80 ? 1.15
-    : currentVal >= 75 ? 1.05
-    : 1.0;
-  return Math.max(50, Math.round((60 * ovrFactor * statFactor) / 5) * 5);
+      : currentVal >= 80 ? 1.15
+        : currentVal >= 75 ? 1.05
+          : 1.0;
+  return Math.max(35, Math.round((60 * ovrFactor * statFactor * m.costMult) / 5) * 5);
 }
 
-// XP ganada en un partido jugado.
-function matchXp(m) {
-  const starterXp = m.starter ? 25 : 15;
+// XP ganada en un partido jugado (escalada por el modo activo).
+function matchXp(m, mode = DEFAULT_XP_MODE) {
+  const mult = modeOf(mode).gainMult;
+  const starterXp = Math.round((m.starter ? 25 : 15) * mult);
   const goals = Math.max(0, Number(m.goals) || 0);
   const assists = Math.max(0, Number(m.assists) || 0);
   const rating = Number(m.rating);
-  const goalsXp = goals * 50;
-  const hatTrickXp = goals >= 3 ? 40 : 0;
-  const assistsXp = assists * 35;
-  const ratingXp = Number.isFinite(rating) && rating >= 6.0 ? Math.round((rating - 5.5) * 30) : 0;
-  const motmXp = m.motm ? 40 : 0;
+  const goalsXp = Math.round(goals * 50 * mult);
+  const hatTrickXp = Math.round((goals >= 3 ? 40 : 0) * mult);
+  const assistsXp = Math.round(assists * 35 * mult);
+  const ratingXp = Math.round((Number.isFinite(rating) && rating >= 6.0 ? (rating - 5.5) * 30 : 0) * mult);
+  const motmXp = Math.round((m.motm ? 40 : 0) * mult);
   const total = starterXp + goalsXp + hatTrickXp + assistsXp + ratingXp + motmXp;
   return {
     total,
@@ -231,7 +262,8 @@ function collectPlayedMatches(state) {
 }
 
 function ensureXpState(state) {
-  state.xpProgress ||= { spent: 0, pending: [], pendingSkills: [], allowOverCap: false, history: [] };
+  state.xpProgress ||= { mode: DEFAULT_XP_MODE, spent: 0, pending: [], pendingSkills: [], allowOverCap: false, history: [] };
+  if (!XP_MODES[state.xpProgress.mode]) state.xpProgress.mode = DEFAULT_XP_MODE;
   if (!Number.isFinite(Number(state.xpProgress.spent))) state.xpProgress.spent = 0;
   if (!Array.isArray(state.xpProgress.pending)) state.xpProgress.pending = [];
   if (!Array.isArray(state.xpProgress.pendingSkills)) state.xpProgress.pendingSkills = [];
@@ -245,7 +277,23 @@ function ownedSkillsOf(state) {
   return [...new Set(raw.map(Number).filter((c) => VALID_SKILL_CODES.has(c)))].sort((a, b) => a - b);
 }
 
-function recalcPendingSkills(xp, owned, projectedOvr) {
+function recalcPendingAbilities(xp, baseAbilities, position, mode) {
+  const sim = { ...(baseAbilities || {}) };
+  const nextPending = [];
+  for (const item of xp.pending || []) {
+    if (!VALID_KEYS.has(item?.key)) continue;
+    const cur = sim[item.key];
+    if (!Number.isFinite(cur) || cur >= MAX_ABILITY) continue;
+    const ovr = estimateOverall(sim, position);
+    const cost = upgradeCost(ovr, cur, mode);
+    nextPending.push({ key: item.key, from: cur, to: cur + 1, cost, at: item.at || new Date().toISOString() });
+    sim[item.key] = cur + 1;
+  }
+  xp.pending = nextPending;
+  return { sim, projectedOvr: estimateOverall(sim, position) };
+}
+
+function recalcPendingSkills(xp, owned, projectedOvr, mode = xp?.mode || DEFAULT_XP_MODE) {
   const ownedSet = new Set(owned);
   const removes = [];
   const adds = [];
@@ -269,19 +317,21 @@ function recalcPendingSkills(xp, owned, projectedOvr) {
   const baseCount = owned.filter((c) => !seenRemove.has(c)).length;
   const pricedAdds = adds.map((a, idx) => ({
     ...a,
-    cost: skillUpgradeCost(projectedOvr, baseCount + idx),
+    cost: skillUpgradeCost(projectedOvr, baseCount + idx, mode),
   }));
   xp.pendingSkills = [...removes, ...pricedAdds];
   return { removes, adds: pricedAdds };
 }
 
-// Reconstruye el estado actual proyectado teniendo en cuenta las mejoras de atributos y skills en cola.
+// Reconstruye el estado actual proyectado teniendo en cuenta el modo, atributos y skills en cola.
 function computeXpSummary(state) {
   const xp = ensureXpState(state);
+  const mode = xp.mode;
+  const modeInfo = modeOf(mode);
   const prof = state?.snapshot?.player?.profile;
   const baseAbilities = { ...(prof?.abilities || {}) };
   const position = prof?.position || 'AC';
-  const matches = collectPlayedMatches(state).map((m) => ({ ...m, xp: matchXp(m) }));
+  const matches = collectPlayedMatches(state).map((m) => ({ ...m, xp: matchXp(m, mode) }));
   const earned = matches.reduce((sum, m) => sum + m.xp.total, 0);
 
   const effectiveAbilities = { ...baseAbilities };
@@ -321,14 +371,14 @@ function computeXpSummary(state) {
   const ownedSet = new Set(owned);
   const effectiveOwnedSet = new Set([...owned.filter((c) => !removeSet.has(c)), ...pendingAdds]);
   const effectiveOwned = [...effectiveOwnedSet].sort((a, b) => a - b);
-  const nextSkillCost = skillUpgradeCost(projectedOvr, effectiveOwned.length);
+  const nextSkillCost = skillUpgradeCost(projectedOvr, effectiveOwned.length, mode);
 
   const available = Math.max(0, earned - xp.spent - pendingCost - pendingSkillCost);
 
   const nextCosts = {};
   for (const [key] of ABILITIES) {
     const val = effectiveAbilities[key];
-    nextCosts[key] = Number.isFinite(val) ? upgradeCost(projectedOvr, val) : null;
+    nextCosts[key] = Number.isFinite(val) ? upgradeCost(projectedOvr, val, mode) : null;
   }
 
   const addCostByCode = new Map(xp.pendingSkills.filter((x) => x.action === 'add').map((x) => [Number(x.code), Number(x.cost) || 0]));
@@ -341,6 +391,9 @@ function computeXpSummary(state) {
   }));
 
   return {
+    mode,
+    modeInfo,
+    modes: XP_MODE_LIST,
     earned,
     spent: xp.spent,
     pendingCost,
@@ -379,7 +432,7 @@ function queueXpUpgrade(state, key) {
   const cur = summary.effectiveAbilities[key];
   if (!Number.isFinite(cur)) throw new Error('No se encontró ese atributo en tu perfil.');
   if (cur >= MAX_ABILITY) throw new Error('Ese atributo ya está al máximo (99).');
-  const cost = upgradeCost(summary.projectedOvr, cur);
+  const cost = upgradeCost(summary.projectedOvr, cur, xp.mode);
   if (summary.available < cost) {
     throw new Error(`Te faltan ${cost - summary.available} XP (necesitas ${cost} XP y tienes ${summary.available} XP).`);
   }
@@ -395,21 +448,12 @@ function unqueueXpUpgrade(state, key) {
     if (xp.pending[i].key === key) { idx = i; break; }
   }
   if (idx < 0) return computeXpSummary(state);
-  const removed = xp.pending.slice();
-  removed.splice(idx, 1);
-  // Re-simulamos costes en orden para mantener el escalado exacto tras quitar un elemento.
-  xp.pending = [];
+  xp.pending.splice(idx, 1);
   const prof = state?.snapshot?.player?.profile;
-  const sim = { ...(prof?.abilities || {}) };
+  const baseAbilities = { ...(prof?.abilities || {}) };
   const pos = prof?.position || 'AC';
-  for (const item of removed) {
-    const cur = sim[item.key];
-    if (!Number.isFinite(cur) || cur >= MAX_ABILITY) continue;
-    const ovr = estimateOverall(sim, pos);
-    const cost = upgradeCost(ovr, cur);
-    xp.pending.push({ key: item.key, from: cur, to: cur + 1, cost, at: item.at });
-    sim[item.key] = cur + 1;
-  }
+  const { projectedOvr } = recalcPendingAbilities(xp, baseAbilities, pos, xp.mode);
+  recalcPendingSkills(xp, ownedSkillsOf(state), projectedOvr, xp.mode);
   return computeXpSummary(state);
 }
 
@@ -470,7 +514,7 @@ function queueSkillAdd(state, rawCode) {
   const removeIdx = xp.pendingSkills.findIndex((x) => x.action === 'remove' && Number(x.code) === code);
   if (removeIdx >= 0) {
     xp.pendingSkills.splice(removeIdx, 1);
-    recalcPendingSkills(xp, ownedSkillsOf(state), summary.projectedOvr);
+    recalcPendingSkills(xp, ownedSkillsOf(state), summary.projectedOvr, xp.mode);
     return computeXpSummary(state);
   }
   if (summary.skills.effectiveOwned.includes(code)) {
@@ -479,7 +523,7 @@ function queueSkillAdd(state, rawCode) {
   if (!xp.allowOverCap && summary.skills.effectiveOwned.length >= SKILL_CAP) {
     throw new Error(`Tope oficial alcanzado (${SKILL_CAP}/${SKILL_CAP} habilidades). Quita una habilidad o activa «Permitir >10».`);
   }
-  const cost = skillUpgradeCost(summary.projectedOvr, summary.skills.effectiveOwned.length);
+  const cost = skillUpgradeCost(summary.projectedOvr, summary.skills.effectiveOwned.length, xp.mode);
   if (summary.available < cost) {
     throw new Error(`Te faltan ${cost - summary.available} XP (necesitas ${cost} XP y tienes ${summary.available} XP).`);
   }
@@ -569,7 +613,54 @@ function commitSkillPending(state, appliedResult) {
   return computeXpSummary(state);
 }
 
+function setXpMode(state, rawMode) {
+  const nextMode = String(rawMode || '').trim().toLowerCase();
+  if (!XP_MODES[nextMode]) {
+    throw new Error('Modo de XP no válido. Usa: realista, normal o arcade.');
+  }
+  const xp = ensureXpState(state);
+  xp.mode = nextMode;
+
+  const prof = state?.snapshot?.player?.profile;
+  const baseAbilities = { ...(prof?.abilities || {}) };
+  const position = prof?.position || 'AC';
+  const owned = ownedSkillsOf(state);
+
+  let { projectedOvr } = recalcPendingAbilities(xp, baseAbilities, position, xp.mode);
+  recalcPendingSkills(xp, owned, projectedOvr, xp.mode);
+
+  const earned = collectPlayedMatches(state).reduce((sum, m) => sum + matchXp(m, xp.mode).total, 0);
+  const budget = Math.max(0, earned - (Number(xp.spent) || 0));
+  const pendingTotal = () => (
+    xp.pending.reduce((s, x) => s + (Number(x.cost) || 0), 0)
+    + xp.pendingSkills.reduce((s, x) => s + (Number(x.cost) || 0), 0)
+  );
+
+  // Recorta primero skills 'add' desde el final y luego atributos desde el final para que available >= 0.
+  while (pendingTotal() > budget) {
+    let lastAddIdx = -1;
+    for (let i = xp.pendingSkills.length - 1; i >= 0; i--) {
+      if (xp.pendingSkills[i].action === 'add') { lastAddIdx = i; break; }
+    }
+    if (lastAddIdx >= 0) {
+      xp.pendingSkills.splice(lastAddIdx, 1);
+      recalcPendingSkills(xp, owned, projectedOvr, xp.mode);
+    } else if (xp.pending.length > 0) {
+      xp.pending.pop();
+      projectedOvr = recalcPendingAbilities(xp, baseAbilities, position, xp.mode).projectedOvr;
+      recalcPendingSkills(xp, owned, projectedOvr, xp.mode);
+    } else {
+      break;
+    }
+  }
+
+  return computeXpSummary(state);
+}
+
 module.exports = {
+  XP_MODES,
+  XP_MODE_LIST,
+  DEFAULT_XP_MODE,
   SKILL_CAP,
   SKILL_CATALOG,
   skillUpgradeCost,
@@ -579,6 +670,7 @@ module.exports = {
   collectPlayedMatches,
   ensureXpState,
   computeXpSummary,
+  setXpMode,
   queueXpUpgrade,
   unqueueXpUpgrade,
   resetXpPending,

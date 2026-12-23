@@ -94,6 +94,7 @@ contextBridge.exposeInMainWorld('live', {
   xpSkillUnqueue: (code) => call('xp:skillUnqueue', { code }),
   xpSkillReset: () => call('xp:skillReset'),
   xpSkillCap: (allowOverCap) => call('xp:skillCap', { allowOverCap }),
+  xpSetMode: (mode) => call('xp:setMode', { mode }),
   xpSkillApply: () => call('xp:skillApply'),
   getTransferInterests: () => call('transfer:get'),
   refreshTransferInterests: () => call('transfer:refresh'),

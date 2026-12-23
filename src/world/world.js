@@ -27,7 +27,7 @@ const { applyAbilityUpgrades } = require('../save/abilityWrite');
 const { applySkillChanges } = require('../save/skillWrite');
 const { acceptTransferInSave } = require('../save/transferAcceptWrite');
 const {
-  computeXpSummary, queueXpUpgrade, unqueueXpUpgrade, resetXpPending, commitXpPending,
+  computeXpSummary, setXpMode, queueXpUpgrade, unqueueXpUpgrade, resetXpPending, commitXpPending,
   queueSkillAdd, queueSkillRemove, unqueueSkill, resetSkillPending, setSkillCapMode, commitSkillPending,
 } = require('./xpProgression');
 const { analyzeTransferInterest, decorateTransferInterests } = require('./transferInterest');
@@ -4435,6 +4435,14 @@ function getXpProgression({ store }) {
   return computeXpSummary(state);
 }
 
+function xpSetMode({ store, mode }) {
+  const state = store.activeCareer();
+  if (!state || !state.snapshot) throw new Error('Sincroniza tu partida una primera vez.');
+  const summary = setXpMode(state, mode);
+  store.saveCareer(state);
+  return { state, summary };
+}
+
 function xpQueue({ store, key }) {
   const state = store.activeCareer();
   if (!state || !state.snapshot) throw new Error('Sincroniza tu partida una primera vez.');
@@ -4892,4 +4900,4 @@ Rules:
   };
 }
 
-module.exports = { getTransferInterests, refreshTransferInterests, acceptTransferInterest, getXpProgression, xpQueue, xpUnqueue, xpReset, xpApply, xpSkillAdd, xpSkillRemove, xpSkillUnqueue, xpSkillReset, xpSkillCap, xpSkillApply, startLifeInterview, submitLifeInterview, answerLifeMediaOffer, diffBio, addHooks, getNarrativeMemory, dismissNarrativeArc, clearNarrativeQuestions, savePrivacy, savePersona, updateAgent, generateBackstory, saveSquadBirthdays, resetCareer, saveNationalPaper, saveClubAlias, saveLifeEvents, calibrateCareerLifeHub, buyLifeAsset, sellLifeAsset, getSponsorCatalog, addLifeSponsor, updateLifeSponsor, removeLifeSponsor, answerLifeSponsorOffer, answerLifeBiddingWar, answerLifeOneTimeDeal, completeLifeObligation, rescheduleLifeObligation, doLifeAction, answerLifeDilemma, setLifeMedia, ensureLifeHub, calendarAdvance, getCalendarAgenda, resolveLifeCalendarDecision, flipCalendarBirthdayShift, scheduleCalendarActivity, runDailyAiPulse, calendarSetMode, calendarAddEvent, calendarRemoveEvent, applyLifeSaveEffects, dismissLifeSaveEffects, noteKeyMemory, privacyMapFor, previewMasked, getAiAuditLog, conductApply, pollOptions, pollPercents, bigEdition, pressPanel, emitInterviewSilenceReactions, transcribeDictation, chatFacts, kopInteractionFacts, pressFacts, mailReplyFacts, gameDirFor, loadScores, addEditionPosts, writeDiscussions, writeTransversale, transversaleDesk, transversaleFacts, pressMoments, transversalePlan, articleProblems, loadState, refreshEmblems, followAccount, updateProfile, PROFILE_COLORS, sync, post, likePost, repostPost, replyToPost, replyMail, sendDm, sendHuddle, readHuddle, newCareerInfo, factsFor, refreshMedia, openPress, submitPress, skipPress, alteredQuotes, mentionDirectory, setAgentStance, setTransferRequest, redirectOffer, transversaleBrief, influenceView, influenceSearch, influenceRequest, influenceApply };
+module.exports = { getTransferInterests, refreshTransferInterests, acceptTransferInterest, getXpProgression, xpSetMode, xpQueue, xpUnqueue, xpReset, xpApply, xpSkillAdd, xpSkillRemove, xpSkillUnqueue, xpSkillReset, xpSkillCap, xpSkillApply, startLifeInterview, submitLifeInterview, answerLifeMediaOffer, diffBio, addHooks, getNarrativeMemory, dismissNarrativeArc, clearNarrativeQuestions, savePrivacy, savePersona, updateAgent, generateBackstory, saveSquadBirthdays, resetCareer, saveNationalPaper, saveClubAlias, saveLifeEvents, calibrateCareerLifeHub, buyLifeAsset, sellLifeAsset, getSponsorCatalog, addLifeSponsor, updateLifeSponsor, removeLifeSponsor, answerLifeSponsorOffer, answerLifeBiddingWar, answerLifeOneTimeDeal, completeLifeObligation, rescheduleLifeObligation, doLifeAction, answerLifeDilemma, setLifeMedia, ensureLifeHub, calendarAdvance, getCalendarAgenda, resolveLifeCalendarDecision, flipCalendarBirthdayShift, scheduleCalendarActivity, runDailyAiPulse, calendarSetMode, calendarAddEvent, calendarRemoveEvent, applyLifeSaveEffects, dismissLifeSaveEffects, noteKeyMemory, privacyMapFor, previewMasked, getAiAuditLog, conductApply, pollOptions, pollPercents, bigEdition, pressPanel, emitInterviewSilenceReactions, transcribeDictation, chatFacts, kopInteractionFacts, pressFacts, mailReplyFacts, gameDirFor, loadScores, addEditionPosts, writeDiscussions, writeTransversale, transversaleDesk, transversaleFacts, pressMoments, transversalePlan, articleProblems, loadState, refreshEmblems, followAccount, updateProfile, PROFILE_COLORS, sync, post, likePost, repostPost, replyToPost, replyMail, sendDm, sendHuddle, readHuddle, newCareerInfo, factsFor, refreshMedia, openPress, submitPress, skipPress, alteredQuotes, mentionDirectory, setAgentStance, setTransferRequest, redirectOffer, transversaleBrief, influenceView, influenceSearch, influenceRequest, influenceApply };

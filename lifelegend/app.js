@@ -7841,7 +7841,8 @@ function xpCacheKey() {
   const pSkills = (state.xpProgress?.pendingSkills || []).map((x) => `${x.action}:${x.code}`).join(',');
   const overCap = state.xpProgress?.allowOverCap ? 1 : 0;
   const owned = (state.snapshot?.player?.training?.skillsOwned || []).join(',');
-  return `${state.careerId}|${date}|${apps}|${spent}|${pend}|${pSkills}|${overCap}|${owned}`;
+  const mode = state.xpProgress?.mode || 'normal';
+  return `${state.careerId}|${date}|${apps}|${spent}|${pend}|${pSkills}|${overCap}|${owned}|${mode}`;
 }
 
 function xpData() {
@@ -7950,7 +7951,22 @@ function xpProgressionCard(s) {
     ? `<h5 class="xp-sub">Mejoras aplicadas en la partida</h5><ul class="xp-log">${xp.history.map((h) => `<li><span><b>${esc((h.changes || []).map((c) => `${tr(ABILITY_LABELS[c.key] || c.label)} ${c.from}→${c.to}`).join(', '))}</b> <small>${esc(shortDate(h.gameDate))}</small></span><em>−${fmtNum(h.cost)} XP</em></li>`).join('')}</ul>`
     : '';
 
+  const modeList = Array.isArray(xp.modes) && xp.modes.length ? xp.modes : [
+    { id: 'realista', label: 'Realista', gainMult: 0.65, costMult: 1.2, desc: 'Progresión lenta y exigente para carreras largas.' },
+    { id: 'normal', label: 'Normal', gainMult: 1.0, costMult: 1.0, desc: 'Equilibrio estándar entre rendimiento y costes.' },
+    { id: 'arcade', label: 'Arcade', gainMult: 1.65, costMult: 0.75, desc: 'Progresión rápida y divertida.' },
+  ];
+  const activeMode = xp.modeInfo || modeList.find((m) => m.id === (xp.mode || 'normal')) || modeList[1];
+  const fmtMult = (n) => Number(n || 1).toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const modeBarHtml = `<div class="xp-mode-bar">
+    <div class="xp-mode-seg" role="group" aria-label="Ritmo de progresión XP">
+      ${modeList.map((m) => `<button type="button" class="xp-mode-btn${m.id === activeMode.id ? ' on' : ''}" data-sk="xpmode" data-v="${esc(m.id)}" aria-pressed="${m.id === activeMode.id}"${xpBusy ? ' disabled' : ''}>${esc(m.label)}</button>`).join('')}
+    </div>
+    <span class="xp-mode-info"><b>Modo ${esc(activeMode.label)}</b> · ${fmtMult(activeMode.gainMult)}× XP · Coste ${fmtMult(activeMode.costMult)}×${activeMode.desc ? ` — ${esc(activeMode.desc)}` : ''}</span>
+  </div>`;
+
   return scCard('Progresión XP · Mejorar atributos', `
+    ${modeBarHtml}
     <div class="sc-tiles four xp-tiles">
       <div class="sc-tile"><small>Media estimada</small><b class="xp-ovr">${ovrHtml}</b></div>
       <div class="sc-tile xp-tile-gold"><small>XP disponible</small><b>${fmtNum(xp.available)} XP</b></div>
@@ -7961,8 +7977,9 @@ function xpProgressionCard(s) {
     <div class="xp-grid">${famBlocks}</div>
     <details class="xp-details">
       <summary>Cómo se gana XP, escalado por media y últimos partidos</summary>
-      <p class="sc-fine"><strong>Ganancia por partido:</strong> Titular +25 XP · Suplente +15 XP · Gol +50 XP (+40 hat-trick) · Asistencia +35 XP · Nota ≥ 6,0: +(nota − 5,5) × 30 XP · MVP +40 XP.</p>
-      <p class="sc-fine"><strong>Escalado de coste:</strong> Cuanto más alta es tu media (OVR) y el atributo, más XP cuesta cada +1 (aprox. ~100 XP con media 70, ~170 XP con media 75, ~310 XP con media 80, ~575 XP con media 85, ~1.130 XP con media 90).</p>
+      <p class="sc-fine"><strong>Modo activo (${esc(activeMode.label)}):</strong> Ganancia <b>${fmtMult(activeMode.gainMult)}×</b> · Coste de atributos y habilidades <b>${fmtMult(activeMode.costMult)}×</b>. Al cambiar de modo se recalculan los costes pendientes y el saldo compartido.</p>
+      <p class="sc-fine"><strong>Ganancia base por partido:</strong> Titular +25 XP · Suplente +15 XP · Gol +50 XP (+40 hat-trick) · Asistencia +35 XP · Nota ≥ 6,0: +(nota − 5,5) × 30 XP · MVP +40 XP.</p>
+      <p class="sc-fine"><strong>Escalado de coste:</strong> Cuanto más alta es tu media (OVR) y el atributo, más XP cuesta cada +1 (aprox. ~100 XP con media 70, ~170 XP con media 75, ~310 XP con media 80, ~575 XP con media 85, ~1.130 XP con media 90 en modo Normal).</p>
       <h5 class="xp-sub">Últimos partidos puntuados</h5>
       ${recentHtml}
       ${histHtml}
@@ -9390,6 +9407,7 @@ function renderSkills(page) {
       case 'xpdel': runXpAction(() => live.xpUnqueue(v)); break;
       case 'xpreset': runXpAction(() => live.xpReset(), 'Cola de mejoras XP reiniciada.'); break;
       case 'xpapply': runXpAction(() => live.xpApply(), (r) => `Atributos guardados en tu partida (${r?.result?.changes?.join(', ') || 'OK'}). Cierra y abre Football Life 2027 para verlos.`); break;
+      case 'xpmode': runXpAction(() => live.xpSetMode(v), (r) => `Modo de XP cambiado a ${r?.summary?.modeInfo?.label || v}.`); break;
       case 'xpscat': view.xpsCat = v; render(); break;
       case 'xpsadd': runXpAction(() => live.xpSkillAdd(Number(v))); break;
       case 'xpsrem': runXpAction(() => live.xpSkillRemove(Number(v))); break;

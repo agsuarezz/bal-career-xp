@@ -4794,6 +4794,14 @@ html, body { height: 100%; overflow: hidden; background: var(--sh-back); }
 
 /* Progresión XP (Scoreline -> Capacidades) */
 .xp-tiles { margin-bottom: 12px; }
+.xp-mode-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface-2); }
+.xp-mode-seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px; border: 1px solid var(--line-2); border-radius: var(--r-pill); background: var(--surface); }
+.xp-mode-btn { height: 28px; padding: 0 13px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ink-2); font-size: 12px; font-weight: 600; cursor: pointer; transition: background var(--t-fast) ease, color var(--t-fast) ease; }
+.xp-mode-btn:hover:not(:disabled):not(.on) { color: var(--ink); background: var(--surface-2); }
+.xp-mode-btn.on { background: var(--gold); color: var(--on-gold); }
+.xp-mode-btn:disabled { opacity: .5; cursor: not-allowed; }
+.xp-mode-info { font-size: 12px; color: var(--ink-2); line-height: 1.4; }
+.xp-mode-info b { color: var(--gold-ink); }
 .xp-tile-gold { border-color: var(--gold) !important; background: color-mix(in srgb, var(--gold) 12%, var(--surface-2)) !important; }
 .xp-tile-gold b { color: var(--gold); }
 .xp-arrow { color: var(--gold); font-size: 0.9em; }
