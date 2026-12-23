@@ -143,6 +143,17 @@ function runSync() {
 let watchTimer = null;
 let watchedSnap = new Map();
 let pending = null;
+function refreshWatchedSnap() {
+  try {
+    const cur = store?.getSettings();
+    if (!cur?.autoSync || (!cur.savePath && !cur.autoLatestSave)) return;
+    watchedSnap = snapshotWatchedFiles({
+      documentsDir: app.getPath('documents'),
+      savePath: cur.savePath,
+      autoLatestSave: Boolean(cur.autoLatestSave),
+    });
+  } catch { /* sin vigilancia activa */ }
+}
 function setupAutoSync() {
   if (watchTimer) {
     clearInterval(watchTimer);
@@ -507,6 +518,7 @@ app.whenReady().then(() => {
   handle('xp:reset', () => world.xpReset({ store }));
   handle('xp:apply', () => {
     const r = world.xpApply({ store, settings: store.getSettings() });
+    refreshWatchedSnap();
     logActivity(`XP aplicados en la partida : ${r.result.changes.join(', ')}`);
     return r;
   });
@@ -518,6 +530,7 @@ app.whenReady().then(() => {
   handle('xp:setMode', ({ mode } = {}) => world.xpSetMode({ store, mode }));
   handle('xp:skillApply', () => {
     const r = world.xpSkillApply({ store, settings: store.getSettings() });
+    refreshWatchedSnap();
     logActivity(`habilidades aplicadas en la partida : ${(r.result?.changes || []).join(', ')}`);
     return r;
   });
@@ -525,6 +538,7 @@ app.whenReady().then(() => {
   handle('transfer:refresh', () => world.refreshTransferInterests({ store, settings: store.getSettings(), progress }));
   handle('transfer:accept', ({ clubRef } = {}) => {
     const r = world.acceptTransferInterest({ store, settings: store.getSettings(), clubRef });
+    refreshWatchedSnap();
     logActivity(`oferta aceptada en la partida : ${r.result?.toClub || r.result?.club || r.result?.to || clubRef} (${(r.result?.changes || []).join(', ')})`);
     return r;
   });

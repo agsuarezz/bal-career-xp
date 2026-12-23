@@ -7863,17 +7863,19 @@ function xpData() {
 async function runXpAction(fn, okMsg = null) {
   if (xpBusy) return;
   xpBusy = true;
+  let shouldRender = false;
   try {
     const res = await fn();
     if (res?.state) state = res.state;
     if (res?.summary) xpCache = { key: xpCacheKey(), data: res.summary, loading: null };
     else xpCache = { key: null, data: null, loading: null };
     if (okMsg) toast(typeof okMsg === 'function' ? okMsg(res) : okMsg);
-    render();
+    shouldRender = true;
   } catch (err) {
     toast(err?.message || 'Error al actualizar la progresión XP.', true);
   } finally {
     xpBusy = false;
+    if (shouldRender) render();
   }
 }
 
