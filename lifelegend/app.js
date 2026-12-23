@@ -9427,6 +9427,80 @@ let mkBusy = false;
 let mkFeedback = null; // { kind: 'ok'|'err'|'info', title: string, body: string }
 let mkLoading = false;
 let mkLoadedFor = null;
+let mkClubsCache = { key: null, clubs: [], leagues: [], loading: false, error: null };
+let mkArcadeQuery = '';
+let mkArcadeLeague = '';
+
+function mkWindowStatusFromState(ti, s) {
+  if (ti?.windowStatus && typeof ti.windowStatus.open === 'boolean') return ti.windowStatus;
+  const gameDate = String(s?.gameDate || '');
+  const wins = Array.isArray(s?.windows) ? s.windows : [];
+  if (wins.length && gameDate) {
+    const cur = wins.find((w) => w.open && w.close && w.open <= gameDate && gameDate <= w.close) || null;
+    if (cur) {
+      const p = cur.kind === 'ete' || /verano|summer|ete|0[78]/.test(`${cur.kind || ''}${cur.open}`) ? 'verano' : 'invierno';
+      return { open: true, period: p, label: `Mercado de ${p} abierto`, gameDate, currentWindow: cur, nextWindow: null, message: `Ventana abierta hasta el ${shortDate(cur.close)}.` };
+    }
+    const next = wins.filter((w) => w.open && w.open > gameDate).sort((a, b) => a.open.localeCompare(b.open))[0] || null;
+    return {
+      open: false,
+      period: null,
+      label: 'Mercado cerrado',
+      gameDate,
+      currentWindow: null,
+      nextWindow: next,
+      message: next ? `Solo puedes fichar en verano o invierno. Próxima ventana: ${fmtDate(next.open, { day: 'numeric', month: 'long', year: 'numeric' })}.` : 'Solo puedes fichar durante los mercados de verano (julio-agosto) o invierno (enero).',
+    };
+  }
+  const month = Number(gameDate.slice(5, 7));
+  const open = month === 1 || month === 7 || month === 8;
+  const period = month === 1 ? 'invierno' : (month === 7 || month === 8) ? 'verano' : null;
+  return {
+    open,
+    period,
+    label: open ? `Mercado de ${period} abierto` : 'Mercado cerrado',
+    gameDate,
+    currentWindow: null,
+    nextWindow: null,
+    message: open ? 'Ventana oficial abierta: puedes aplicar traspasos en FL27.' : 'Solo puedes fichar en los mercados de verano (julio-agosto) o invierno (enero).',
+  };
+}
+
+function mkForceConfirmCopy(club) {
+  return `Modo Arcade: vas a forzar el traspaso de tu jugador a ${club.clubName} (${club.league || 'Liga'}) directamente en tu partida de Football Life 2027.\n\n`
+    + `• Se aplica usando el método más seguro disponible (oferta abierta, redirección de oferta o fichaje directo con dorsal y plantilla).\n`
+    + `• Tus 25 atributos y habilidades quedan intactos.\n`
+    + `• Football Life 2027 debe estar CERRADO.\n`
+    + `• Se creará una copia de seguridad automática (avant-transfer) con verificación de cifrado y lectura.\n\n`
+    + `¿Forzar fichaje por ${club.clubName}?`;
+}
+
+async function mkSetMode(mode) {
+  if (mkBusy || (mode !== 'realista' && mode !== 'arcade')) return;
+  const curMode = state?.transferInterest?.transferMode || state?.transferMode || 'realista';
+  if (curMode === mode) return;
+  if (!live?.setTransferMode) {
+    if (state) state.transferMode = mode;
+    render();
+    return;
+  }
+  mkBusy = true;
+  render();
+  try {
+    const res = await live.setTransferMode(mode);
+    if (res?.state) state = res.state;
+    else if (res?.interests && state) {
+      state.transferInterest = res.interests;
+      state.transferMode = mode;
+    }
+    toast(`Modo de traspasos cambiado a ${mode === 'arcade' ? 'Arcade' : 'Realista'}.`);
+  } catch (err) {
+    mkFeedback = { kind: 'err', title: 'No se pudo cambiar el modo', body: err?.message || String(err) };
+  } finally {
+    mkBusy = false;
+    if (current === 'market') render();
+  }
+}
 
 function mkCrestHtml(clubName, emblemFile = null, cls = 'mk-crest') {
   const fromPages = teamEmblem(clubName);
@@ -9496,21 +9570,34 @@ async function mkRefresh() {
   }
 }
 
-async function mkAccept(club) {
+async function mkAccept(club, { forceArcade = false } = {}) {
   if (mkBusy || !club) return;
+  const s = state?.snapshot;
   const ti = state?.transferInterest || null;
-  const minProb = Number(club.minAcceptProb ?? ti?.minAcceptProb ?? 50);
-  const canAccept = typeof club.canAccept === 'boolean'
-    ? club.canAccept
-    : Boolean(club.fromSaveOffer || (String(club.status || '').toLowerCase().includes('oferta') && (club.probability || 0) >= minProb));
-  if (!canAccept) {
+  const ws = mkWindowStatusFromState(ti, s);
+  if (!ws.open) {
     mkFeedback = {
-      kind: 'info',
-      title: `${club.clubName} está solo en seguimiento`,
-      body: `Necesitas una oferta firme (≥ ${minProb}%) u oferta real en la partida para aplicar un fichaje.`,
+      kind: 'err',
+      title: 'Mercado cerrado',
+      body: ws.message || 'Solo se permiten fichajes durante los mercados de verano (julio-agosto) o invierno (enero).',
     };
     render();
     return;
+  }
+  if (!forceArcade) {
+    const minProb = Number(club.minAcceptProb ?? ti?.minAcceptProb ?? 50);
+    const canAccept = typeof club.canAccept === 'boolean'
+      ? club.canAccept
+      : Boolean(club.fromSaveOffer || (String(club.status || '').toLowerCase().includes('oferta') && (club.probability || 0) >= minProb));
+    if (!canAccept) {
+      mkFeedback = {
+        kind: 'info',
+        title: `${club.clubName} está solo en seguimiento`,
+        body: `Necesitas una oferta firme (≥ ${minProb}%) u oferta real en la partida para aplicar un fichaje.`,
+      };
+      render();
+      return;
+    }
   }
   if (!live?.acceptTransferInterest) {
     mkFeedback = { kind: 'err', title: 'Función no disponible', body: 'Reinicia la aplicación para cargar el módulo de fichajes.' };
@@ -9518,9 +9605,9 @@ async function mkAccept(club) {
     return;
   }
   const ok = await kConfirm({
-    title: `Aceptar a ${club.clubName}`,
-    body: mkAcceptConfirmCopy(club),
-    ok: 'Aceptar y aplicar al juego',
+    title: forceArcade ? `Forzar fichaje por ${club.clubName}` : `Aceptar a ${club.clubName}`,
+    body: forceArcade ? mkForceConfirmCopy(club) : mkAcceptConfirmCopy(club),
+    ok: forceArcade ? 'Forzar fichaje en FL27' : 'Aceptar y aplicar al juego',
     cancel: 'Cancelar',
   });
   if (!ok) return;
@@ -9529,6 +9616,7 @@ async function mkAccept(club) {
   try {
     const res = await live.acceptTransferInterest(club.clubRef);
     if (res?.state) state = res.state;
+    mkClubsCache = { key: null, clubs: [], leagues: [], loading: false, error: null };
     const info = res?.result || {};
     const parts = [];
     if (info.message) parts.push(info.message);
@@ -9549,13 +9637,50 @@ async function mkAccept(club) {
       kind: 'err',
       title: needsClose ? 'Cierra Football Life 2027 primero' : 'No se pudo aplicar la oferta',
       body: needsClose
-        ? `${msg} Cierra el juego por completo, espera unos segundos y vuelve a pulsar «Aceptar oferta / Aplicar al juego».`
+        ? `${msg} Cierra el juego por completo, espera unos segundos y vuelve a intentarlo.`
         : msg,
     };
   } finally {
     mkBusy = false;
     if (current === 'market') render();
   }
+}
+
+function mkRenderArcadeList(root, clubsAll, ws) {
+  const box = root.querySelector('#mk-arcade-results');
+  const countEl = root.querySelector('#mk-arcade-count');
+  if (!box) return;
+  const q = plainText(mkArcadeQuery).trim();
+  const lg = mkArcadeLeague;
+  const filtered = clubsAll.filter((c) => {
+    if (lg && (c.league || '') !== lg) return false;
+    if (!q) return true;
+    return plainText(`${c.clubName || ''} ${c.league || ''}`).includes(q);
+  });
+  const limit = 60;
+  const shown = filtered.slice(0, limit);
+  if (countEl) countEl.textContent = `${filtered.length} club(es)`;
+  if (!filtered.length) {
+    box.innerHTML = `<div class="xps-empty">No se encontraron clubes que coincidan con la búsqueda.</div>`;
+    return;
+  }
+  box.innerHTML = `<div class="mk-arcade-grid">${shown.map((c) => `<article class="mk-arcade-card">
+    <div class="mk-arcade-club">
+      ${mkCrestHtml(c.clubName, c.emblem, 'mk-crest')}
+      <div>
+        <b>${esc(c.clubName || 'Club')}</b>
+        <small>${esc(c.league || 'Liga')}</small>
+      </div>
+    </div>
+    <button type="button" class="btn ${ws.open ? 'primary' : ''} mk-arcade-btn" data-mkforce="${esc(c.clubRef)}"${mkBusy || !ws.open ? ' disabled' : ''}>${ws.open ? 'Forzar fichaje en FL27' : 'Mercado cerrado'}</button>
+  </article>`).join('')}</div>${filtered.length > limit ? `<p class="mk-arcade-more">Mostrando ${limit} de ${filtered.length} clubes. Refina tu búsqueda o filtra por liga.</p>` : ''}`;
+  const byRef = new Map(shown.map((c) => [String(c.clubRef), c]));
+  box.querySelectorAll('[data-mkforce]').forEach((b) => {
+    b.onclick = () => {
+      const club = byRef.get(String(b.dataset.mkforce));
+      if (club) mkAccept(club, { forceArcade: true });
+    };
+  });
 }
 
 function renderMarket(page) {
@@ -9571,6 +9696,27 @@ function renderMarket(page) {
       mkLoading = false;
       if (current === 'market') render();
     }).catch(() => { mkLoading = false; });
+  }
+
+  const transferMode = (ti?.transferMode || state.transferMode) === 'arcade' ? 'arcade' : 'realista';
+  const ws = mkWindowStatusFromState(ti, s);
+
+  const clubsCacheKey = `${state.careerId}|${s.club?.ref || ''}|${s.gameDate}`;
+  if (transferMode === 'arcade' && mkClubsCache.key !== clubsCacheKey && !mkClubsCache.loading && live?.listTransferClubs) {
+    mkClubsCache = { key: clubsCacheKey, clubs: [], leagues: [], loading: true, error: null };
+    live.listTransferClubs().then((res) => {
+      mkClubsCache = {
+        key: clubsCacheKey,
+        clubs: Array.isArray(res?.clubs) ? res.clubs : [],
+        leagues: Array.isArray(res?.leagues) ? res.leagues : [],
+        loading: false,
+        error: null,
+      };
+      if (current === 'market') render();
+    }).catch((err) => {
+      mkClubsCache = { key: clubsCacheKey, clubs: [], leagues: [], loading: false, error: err?.message || String(err) };
+      if (current === 'market') render();
+    });
   }
 
   const ps = ti?.playerSummary || {
@@ -9603,6 +9749,23 @@ function renderMarket(page) {
         ? 'Cálculo local (sin IA)'
         : null;
 
+  const modeBarHtml = `<div class="mk-mode-bar">
+    <div class="xp-mode-seg" role="group" aria-label="Modo de traspasos">
+      <button type="button" class="xp-mode-btn${transferMode === 'realista' ? ' on' : ''}" data-mkmode="realista" aria-pressed="${transferMode === 'realista'}"${mkBusy ? ' disabled' : ''}>Realista</button>
+      <button type="button" class="xp-mode-btn${transferMode === 'arcade' ? ' on' : ''}" data-mkmode="arcade" aria-pressed="${transferMode === 'arcade'}"${mkBusy ? ' disabled' : ''}>Arcade</button>
+    </div>
+    <span class="xp-mode-info"><b>Modo ${transferMode === 'arcade' ? 'Arcade' : 'Realista'}</b> · ${transferMode === 'arcade' ? 'Elige y fuerza tu fichaje a cualquier club real durante los mercados de verano o invierno.' : 'Solo puedes aceptar clubes con oferta firme (≥ 50%) o real en tu partida.'}</span>
+  </div>`;
+
+  const windowBannerHtml = `<div class="mk-window-banner ${ws.open ? 'is-open' : 'is-closed'}" role="status">
+    <span class="mk-window-ico">${hi(ws.open ? 'check' : 'lock')}</span>
+    <div>
+      <b>${esc(ws.label || (ws.open ? 'Mercado abierto' : 'Mercado cerrado'))}${s.gameDate ? ` · ${esc(fmtDate(s.gameDate, { day: 'numeric', month: 'short', year: 'numeric' }))}` : ''}</b>
+      <p>${esc(ws.message || (ws.open ? 'Puedes aplicar fichajes en Football Life 2027.' : 'Solo se permiten fichajes en los mercados de verano o invierno.'))}</p>
+    </div>
+    <span class="mk-chip ${ws.open ? 'win' : 'warn'}">${ws.open ? 'Verano / Invierno activo' : 'Solo verano / invierno'}</span>
+  </div>`;
+
   const feedbackHtml = mkFeedback
     ? `<div class="mk-banner ${mkFeedback.kind}" role="status">
         <div><b>${esc(mkFeedback.title)}</b><p>${esc(mkFeedback.body)}</p></div>
@@ -9615,7 +9778,7 @@ function renderMarket(page) {
   const minAcceptProb = Number(ti?.minAcceptProb ?? 50);
   const scoutingNote = ti?.scoutingNote ? String(ti.scoutingNote).trim() : '';
 
-  const scoutingHtml = scoutingNote
+  const scoutingHtml = transferMode === 'realista' && scoutingNote
     ? `<div class="mk-scout-note" role="status">
         <span class="mk-scout-ico">${hi('search')}</span>
         <div>
@@ -9626,14 +9789,14 @@ function renderMarket(page) {
       </div>`
     : '';
 
-  const metaNote = ti
+  const metaNote = transferMode === 'realista' && ti
     ? `<div class="mk-note-bar">
         <span>${updatedText ? `Última evaluación: <b>${esc(updatedText)}</b>` : 'Evaluación lista'}${sourceBadge ? ` · ${esc(sourceBadge)}` : ''}</span>
         <span>${clubs.length ? `${clubs.length} club(es) siguiendo tu perfil · Ordenados por probabilidad` : '0 clubes siguiendo tu perfil actualmente'} · Requiere juego cerrado al aplicar</span>
       </div>`
     : '';
 
-  const clubsHtml = clubs.length
+  const realistHtml = clubs.length
     ? `<div class="mk-grid${clubs.length === 1 ? ' is-single' : ''}">${clubs.map((c, idx) => {
         const prob = Math.max(0, Math.min(99, Math.round(Number(c.probability) || 0)));
         const stCls = mkStatusClass(c.status, prob);
@@ -9649,9 +9812,14 @@ function renderMarket(page) {
           accepted ? '<span class="mk-chip gold">Aplicado en partida</span>' : '',
           !canAccept ? '<span class="mk-chip">Solo ojeo</span>' : '',
         ].filter(Boolean).join('');
-        const footHtml = canAccept
-          ? `<button type="button" class="btn ${accepted ? '' : 'primary'} mk-accept-btn" data-mkaccept="${idx}"${mkBusy ? ' disabled' : ''}>${accepted ? 'Volver a aplicar al juego' : 'Aceptar oferta / Aplicar al juego'}</button>`
-          : `<button type="button" class="btn mk-accept-btn mk-locked-btn" disabled>${esc(c.status === 'Interés fuerte' ? `Interés fuerte · necesita oferta firme (≥ ${cMinProb}%)` : `Solo seguimiento (necesitas oferta firme ≥ ${cMinProb}%)`)}</button>`;
+        let footHtml;
+        if (!ws.open && canAccept) {
+          footHtml = `<button type="button" class="btn mk-accept-btn mk-locked-btn" disabled>Mercado cerrado (solo verano/invierno)</button>`;
+        } else if (canAccept) {
+          footHtml = `<button type="button" class="btn ${accepted ? '' : 'primary'} mk-accept-btn" data-mkaccept="${idx}"${mkBusy ? ' disabled' : ''}>${accepted ? 'Volver a aplicar al juego' : 'Aceptar oferta / Aplicar al juego'}</button>`;
+        } else {
+          footHtml = `<button type="button" class="btn mk-accept-btn mk-locked-btn" disabled>${esc(c.status === 'Interés fuerte' ? `Interés fuerte · necesita oferta firme (≥ ${cMinProb}%)` : `Solo seguimiento (necesitas oferta firme ≥ ${cMinProb}%)`)}</button>`;
+        }
         return `<article class="mk-card${prob >= 75 ? ' is-high' : ''}${accepted ? ' is-accepted' : ''}${!canAccept ? ' is-scouting' : ''}">
           <div class="mk-card-top">
             ${mkCrestHtml(c.clubName, c.emblem, 'mk-crest')}
@@ -9682,6 +9850,21 @@ function renderMarket(page) {
           <p>Pulsa <b>«Reevaluar interés (IA)»</b> para que la IA evalúe de forma realista tu división, partidos jugados, media y rendimiento.</p>
           <button type="button" class="btn primary mk-refresh-btn${mkBusy ? ' busy' : ''}" id="mk-empty-refresh"${mkBusy ? ' disabled' : ''}>${hi('repost')}<span>${mkBusy ? 'Evaluando…' : 'Reevaluar interés (IA)'}</span></button>
         </div>`;
+
+  const arcadeHtml = `<section class="mk-arcade-panel">
+    <div class="mk-ingame-head">
+      <h2>Buscar cualquier club real (Modo Arcade)</h2>
+      <span class="mk-arcade-count" id="mk-arcade-count">${mkClubsCache.loading ? 'Cargando clubes…' : `${mkClubsCache.clubs.length} club(es)`}</span>
+    </div>
+    <div class="mk-arcade-bar">
+      <input type="search" class="mk-arcade-search" id="mk-arcade-search" placeholder="Buscar club por nombre o liga…" value="${esc(mkArcadeQuery)}" autocomplete="off" aria-label="Buscar club">
+      <select class="mk-arcade-league" id="mk-arcade-league" aria-label="Filtrar por liga">
+        <option value="">Todas las ligas</option>
+        ${(mkClubsCache.leagues || []).map((lg) => `<option value="${esc(lg)}"${lg === mkArcadeLeague ? ' selected' : ''}>${esc(lg)}</option>`).join('')}
+      </select>
+    </div>
+    <div id="mk-arcade-results">${mkClubsCache.loading ? `<div class="xps-empty">Cargando clubes reales de la partida…</div>` : mkClubsCache.error ? `<div class="xps-empty">No se pudieron cargar los clubes: ${esc(mkClubsCache.error)}</div>` : ''}</div>
+  </section>`;
 
   const offerStatusLabel = (st) => (st === 'accepted' ? 'Planificada' : st === 'pending' ? 'Abierta' : 'Cerrada');
   const inGameHtml = (saveOffers.length || saveInterests.length)
@@ -9727,19 +9910,22 @@ function renderMarket(page) {
         </div>
       </div>
       <div class="mk-head-acts">
-        <button type="button" class="btn primary mk-refresh-btn${mkBusy ? ' busy' : ''}" id="mk-refresh"${mkBusy ? ' disabled' : ''}>${hi('repost')}<span>${mkBusy ? 'Evaluando…' : 'Reevaluar interés (IA)'}</span></button>
+        ${transferMode === 'realista' ? `<button type="button" class="btn primary mk-refresh-btn${mkBusy ? ' busy' : ''}" id="mk-refresh"${mkBusy ? ' disabled' : ''}>${hi('repost')}<span>${mkBusy ? 'Evaluando…' : 'Reevaluar interés (IA)'}</span></button>` : ''}
       </div>
     </header>
+    ${modeBarHtml}
+    ${windowBannerHtml}
     ${feedbackHtml}
-    ${scoutingHtml}
-    ${metaNote}
-    ${clubsHtml}
+    ${transferMode === 'arcade' ? arcadeHtml : `${scoutingHtml}${metaNote}${realistHtml}`}
     ${inGameHtml}
   </div>`;
 
   // CSP: aplicar anchos de barras de probabilidad mediante JS (sin style inline).
   page.querySelectorAll('[data-w]').forEach((i) => { i.style.width = `${i.dataset.w}%`; });
 
+  page.querySelectorAll('[data-mkmode]').forEach((b) => {
+    b.onclick = () => mkSetMode(b.dataset.mkmode);
+  });
   const closeBtn = page.querySelector('#mk-banner-close');
   if (closeBtn) closeBtn.onclick = () => { mkFeedback = null; render(); };
   const refreshBtn = page.querySelector('#mk-refresh');
@@ -9749,6 +9935,24 @@ function renderMarket(page) {
   page.querySelectorAll('[data-mkaccept]').forEach((b) => {
     b.onclick = () => { const club = clubs[Number(b.dataset.mkaccept)]; if (club) mkAccept(club); };
   });
+
+  if (transferMode === 'arcade' && !mkClubsCache.loading && !mkClubsCache.error) {
+    mkRenderArcadeList(page, mkClubsCache.clubs, ws);
+    const searchEl = page.querySelector('#mk-arcade-search');
+    const leagueEl = page.querySelector('#mk-arcade-league');
+    if (searchEl) {
+      searchEl.oninput = () => {
+        mkArcadeQuery = searchEl.value;
+        mkRenderArcadeList(page, mkClubsCache.clubs, ws);
+      };
+    }
+    if (leagueEl) {
+      leagueEl.onchange = () => {
+        mkArcadeLeague = leagueEl.value;
+        mkRenderArcadeList(page, mkClubsCache.clubs, ws);
+      };
+    }
+  }
 }
 
 // ---------- Panthéon : l'encyclopédie, sa page de joueur ----------

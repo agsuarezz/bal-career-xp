@@ -792,6 +792,180 @@ function deterministicRank({ summary, stage, candidates, gameDate, limit, career
   return picked;
 }
 
+const TRANSFER_MODES = {
+  realista: {
+    id: 'realista',
+    label: 'Realista',
+    desc: 'Solo ofertas firmes (≥ 50% y ≥ 6 PJ) o reales del juego.',
+  },
+  arcade: {
+    id: 'arcade',
+    label: 'Arcade',
+    desc: 'Fuerza el traspaso a cualquier club real en verano o invierno.',
+  },
+};
+
+function normalizeWindowKind(rawKind) {
+  const k = String(rawKind || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (/ete|summer|verano/.test(k)) return 'verano';
+  if (/hiver|winter|invierno/.test(k)) return 'invierno';
+  return null;
+}
+
+function fallbackNextWindow(gameDate) {
+  const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(gameDate || '')) ? String(gameDate) : '2026-09-01';
+  const y = Number(dateStr.slice(0, 4));
+  const m = Number(dateStr.slice(5, 7));
+  if (m < 1 || m === 12) {
+    const ny = m === 12 ? y + 1 : y;
+    return { period: 'invierno', open: `${ny}-01-01`, close: `${ny}-01-31` };
+  }
+  if (m >= 2 && m <= 6) {
+    return { period: 'verano', open: `${y}-07-01`, close: `${y}-08-31` };
+  }
+  if (m >= 9 && m <= 11) {
+    return { period: 'invierno', open: `${y + 1}-01-01`, close: `${y + 1}-01-31` };
+  }
+  return { period: 'invierno', open: `${y + 1}-01-01`, close: `${y + 1}-01-31` };
+}
+
+// Comprueba si el mercado de fichajes está abierto (solo verano o invierno en AMBOS modos).
+function getTransferWindowStatus(gameDate, windows = null) {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(gameDate || '')) ? String(gameDate) : null;
+  if (!date) {
+    return {
+      open: false,
+      period: null,
+      label: 'Fecha desconocida',
+      gameDate: null,
+      currentWindow: null,
+      nextWindow: null,
+      message: 'No se pudo comprobar la fecha del mercado en la partida. Sincroniza primero.',
+    };
+  }
+
+  const parsed = (Array.isArray(windows) ? windows : [])
+    .map((w) => {
+      const period = normalizeWindowKind(w?.kind || w?.period || w?.season);
+      const open = String(w?.open || '');
+      const close = String(w?.close || '');
+      if (!period || !/^\d{4}-\d{2}-\d{2}$/.test(open) || !/^\d{4}-\d{2}-\d{2}$/.test(close)) return null;
+      return { period, open, close };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.open.localeCompare(b.open));
+
+  if (parsed.length > 0) {
+    const current = parsed.find((w) => date >= w.open && date <= w.close) || null;
+    const next = parsed.find((w) => w.open > date) || fallbackNextWindow(date);
+    if (current) {
+      const label = current.period === 'verano' ? 'Mercado de verano abierto' : 'Mercado de invierno abierto';
+      return {
+        open: true,
+        period: current.period,
+        label,
+        gameDate: date,
+        currentWindow: current,
+        nextWindow: next,
+        message: `${label} (${current.open} – ${current.close}). Puedes aplicar fichajes en la partida.`,
+      };
+    }
+    return {
+      open: false,
+      period: null,
+      label: 'Mercado cerrado',
+      gameDate: date,
+      currentWindow: null,
+      nextWindow: next,
+      message: `Mercado cerrado (${date}). Solo se puede fichar en verano (jul–ago) o invierno (ene). Próxima ventana: ${next.period} (${next.open} – ${next.close}).`,
+    };
+  }
+
+  // Respaldo por mes si la tabla de ventanas no está disponible.
+  const y = Number(date.slice(0, 4));
+  const m = Number(date.slice(5, 7));
+  if (m === 1) {
+    const current = { period: 'invierno', open: `${y}-01-01`, close: `${y}-01-31` };
+    return {
+      open: true,
+      period: 'invierno',
+      label: 'Mercado de invierno abierto',
+      gameDate: date,
+      currentWindow: current,
+      nextWindow: { period: 'verano', open: `${y}-07-01`, close: `${y}-08-31` },
+      message: `Mercado de invierno abierto (${current.open} – ${current.close}). Puedes aplicar fichajes en la partida.`,
+    };
+  }
+  if (m === 7 || m === 8) {
+    const current = { period: 'verano', open: `${y}-07-01`, close: `${y}-08-31` };
+    return {
+      open: true,
+      period: 'verano',
+      label: 'Mercado de verano abierto',
+      gameDate: date,
+      currentWindow: current,
+      nextWindow: { period: 'invierno', open: `${y + 1}-01-01`, close: `${y + 1}-01-31` },
+      message: `Mercado de verano abierto (${current.open} – ${current.close}). Puedes aplicar fichajes en la partida.`,
+    };
+  }
+  const next = fallbackNextWindow(date);
+  return {
+    open: false,
+    period: null,
+    label: 'Mercado cerrado',
+    gameDate: date,
+    currentWindow: null,
+    nextWindow: next,
+    message: `Mercado cerrado (${date}). Solo se puede fichar en verano (jul–ago) o invierno (ene). Próxima ventana: ${next.period} (${next.open} – ${next.close}).`,
+  };
+}
+
+// Lista todos los clubes reales jugables de la partida (excluye club actual y selecciones) para el modo Arcade.
+function listAllPlayableClubs(career, snapshot, state = null) {
+  const teamsMap = career?.teams;
+  if (!teamsMap || typeof teamsMap.values !== 'function') return { clubs: [], leagues: [] };
+  const currentRef = Number(snapshot?.club?.ref ?? career?.club?.ref);
+  const national = nationalTeams(teamsMap);
+  const clubIndex = buildClubIndex(career, snapshot?.league?.id);
+  const pages = state?.clubPages || {};
+  const byId = new Map();
+  for (const p of Object.values(pages)) {
+    if (p?.emblem) {
+      const m = /^(\d+)\.png$/i.exec(String(p.emblem));
+      if (m) byId.set(Number(m[1]), p.emblem);
+    }
+  }
+
+  const clubs = [];
+  const leagueSet = new Set();
+  for (const t of teamsMap.values()) {
+    if (!t || !t.name) continue;
+    if (Number(t.ref) === currentRef) continue;
+    if (national.has(t.ref)) continue;
+    const meta = clubIndex.get(t.ref);
+    const isReal = Boolean(realTeam(t)) || Boolean(meta);
+    if (!isReal) continue;
+    const clubId = t.id ?? (t.ref >>> 14);
+    const handle = clubHandle(t);
+    const page = pages[String(handle).toLowerCase()] || null;
+    const league = meta?.league || page?.league || 'Otras ligas';
+    const emblem = page?.emblem || byId.get(Number(clubId)) || null;
+    leagueSet.add(league);
+    clubs.push({
+      clubRef: t.ref,
+      clubId,
+      clubName: t.name,
+      league,
+      handle,
+      emblem,
+    });
+  }
+
+  clubs.sort((a, b) => a.clubName.localeCompare(b.clubName, 'es'));
+  const leagues = [...leagueSet].sort((a, b) => a.localeCompare(b, 'es'));
+  return { clubs, leagues };
+}
+
 function decorateTransferInterests(data, state) {
   if (!data || typeof data !== 'object') return data;
   const pages = state?.clubPages || {};
@@ -804,6 +978,11 @@ function decorateTransferInterests(data, state) {
   }
   const acceptedRef = data.lastAccepted?.clubRef != null ? Number(data.lastAccepted.clubRef) : null;
   const stg = data.marketStage || (state?.snapshot ? evaluateMarketStage(playerSummaryFrom(state.snapshot)) : null);
+  const transferMode = state?.transferMode === 'arcade' ? 'arcade' : 'realista';
+  const windowStatus = getTransferWindowStatus(
+    data.gameDate || state?.snapshot?.gameDate || null,
+    state?.snapshot?.windows || null,
+  );
   const clubs = (data.clubs || []).map((c) => {
     const h = String(c.handle || '').toLowerCase();
     const page = pages[h] || null;
@@ -823,6 +1002,8 @@ function decorateTransferInterests(data, state) {
   });
   return {
     ...data,
+    transferMode,
+    windowStatus,
     minAcceptProb: data.minAcceptProb ?? MIN_ACCEPT_PROB,
     clubs,
     saveOffers: (state?.snapshot?.player?.offers || []).filter((o) => o && o.status !== 'closed'),
@@ -1077,6 +1258,9 @@ async function analyzeTransferInterest({
 }
 
 module.exports = {
+  TRANSFER_MODES,
+  getTransferWindowStatus,
+  listAllPlayableClubs,
   analyzeTransferInterest,
   decorateTransferInterests,
   extractCandidateClubs,

@@ -98,6 +98,8 @@ contextBridge.exposeInMainWorld('live', {
   xpSkillApply: () => call('xp:skillApply'),
   getTransferInterests: () => call('transfer:get'),
   refreshTransferInterests: () => call('transfer:refresh'),
+  setTransferMode: (mode) => call('transfer:setMode', { mode }),
+  listTransferClubs: () => call('transfer:clubs'),
   acceptTransferInterest: (clubRef) => call('transfer:accept', { clubRef }),
   getCalendarAgenda: (month = null) => call('calendar:agenda', { month }),
   advanceCalendar: (mode = 'day', targetDate = null) => call('calendar:advance', { mode, targetDate }),

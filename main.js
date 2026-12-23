@@ -536,6 +536,8 @@ app.whenReady().then(() => {
   });
   handle('transfer:get', () => world.getTransferInterests({ store }));
   handle('transfer:refresh', () => world.refreshTransferInterests({ store, settings: store.getSettings(), progress }));
+  handle('transfer:setMode', ({ mode } = {}) => world.setTransferMode({ store, mode }));
+  handle('transfer:clubs', () => world.listTransferClubs({ store, settings: store.getSettings() }));
   handle('transfer:accept', ({ clubRef } = {}) => {
     const r = world.acceptTransferInterest({ store, settings: store.getSettings(), clubRef });
     refreshWatchedSnap();

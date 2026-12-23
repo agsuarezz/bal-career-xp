@@ -4914,6 +4914,38 @@ html, body { height: 100%; overflow: hidden; background: var(--sh-back); }
 .mk-card.is-scouting { opacity: .94; }
 .mk-locked-btn { background: var(--surface-2); border-color: var(--line); color: var(--ink-3); font-size: 12px; font-weight: 600; cursor: not-allowed; opacity: .88; }
 
+/* Modos de traspasos (Realista / Arcade) y estado de ventana de fichajes */
+.mk-mode-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; padding: 11px 14px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); box-shadow: var(--shadow-card); }
+.mk-window-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid var(--line-2); border-radius: var(--r-l); background: var(--surface); font-size: 13px; line-height: 1.45; }
+.mk-window-banner > div { flex: 1 1 260px; min-width: 0; }
+.mk-window-banner b { display: block; font-size: 14px; margin-bottom: 2px; }
+.mk-window-banner p { margin: 0; color: var(--ink-2); }
+.mk-window-banner.is-open { border-color: color-mix(in srgb, var(--win) 50%, transparent); border-left: 3px solid var(--win); background: var(--win-soft); }
+.mk-window-banner.is-open b { color: var(--win); }
+.mk-window-banner.is-closed { border-color: color-mix(in srgb, var(--warn) 50%, transparent); border-left: 3px solid var(--warn); background: var(--warn-soft); }
+.mk-window-banner.is-closed b { color: var(--warn); }
+.mk-window-ico { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: color-mix(in srgb, var(--surface) 75%, transparent); flex: none; }
+.mk-window-ico .hi { width: 17px; height: 17px; }
+.mk-window-banner.is-open .mk-window-ico { color: var(--win); }
+.mk-window-banner.is-closed .mk-window-ico { color: var(--warn); }
+
+.mk-arcade-panel { display: grid; gap: 12px; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); box-shadow: var(--shadow-card); }
+.mk-arcade-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.mk-arcade-search { flex: 1 1 240px; min-width: 0; height: var(--btn-m); padding: 0 12px; border: 1px solid var(--line-2); border-radius: var(--r-m); background: var(--surface-2); color: var(--ink); font-size: 13px; }
+.mk-arcade-search:focus { outline: 2px solid var(--gold); outline-offset: 1px; }
+.mk-arcade-league { flex: 0 1 240px; min-width: 170px; height: var(--btn-m); padding: 0 10px; border: 1px solid var(--line-2); border-radius: var(--r-m); background: var(--surface-2); color: var(--ink); font-size: 13px; }
+.mk-arcade-count { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mk-arcade-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; }
+.mk-arcade-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface-2); }
+.mk-arcade-card:hover { border-color: var(--line-2); }
+.mk-arcade-club { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.mk-arcade-club .mk-crest { width: 34px; height: 34px; padding: 3px; }
+.mk-arcade-club > div { min-width: 0; }
+.mk-arcade-club b { display: block; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mk-arcade-club small { display: block; font-size: 11px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mk-arcade-btn { flex: none; min-height: var(--btn-s); padding: 5px 11px; font-size: 12px; white-space: nowrap; }
+.mk-arcade-more { margin: 2px 0 0; font-size: 12px; color: var(--ink-3); text-align: center; }
+
 /* Habilidades especiales (Player Skills) comprables con XP */
 .xps-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; margin-bottom: 12px; }
 .xps-head-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

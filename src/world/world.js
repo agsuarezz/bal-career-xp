@@ -30,7 +30,7 @@ const {
   computeXpSummary, setXpMode, queueXpUpgrade, unqueueXpUpgrade, resetXpPending, commitXpPending,
   queueSkillAdd, queueSkillRemove, unqueueSkill, resetSkillPending, setSkillCapMode, commitSkillPending,
 } = require('./xpProgression');
-const { analyzeTransferInterest, decorateTransferInterests } = require('./transferInterest');
+const { analyzeTransferInterest, decorateTransferInterests, getTransferWindowStatus, listAllPlayableClubs } = require('./transferInterest');
 const { DEFAULT_PAPER_ID, normalizePaperOverride, resolveNationalPaper, paperDeskTemplate } = require('./nationalPaper');
 const { updateRival, rivalFacts, rivalInNews } = require('./rival');
 const { derbyFacts } = require('./derby');
@@ -4559,11 +4559,61 @@ function xpSkillApply({ store, settings }) {
   return { state, summary, result: r };
 }
 
+function ensureTransferInterestBase(state) {
+  if (!state.transferInterest) {
+    state.transferInterest = {
+      updatedAt: new Date().toISOString(),
+      gameDate: state?.snapshot?.gameDate || null,
+      source: 'fallback',
+      model: null,
+      error: null,
+      minAcceptProb: 50,
+      scoutingNote: '',
+      clubs: [],
+      saveOffers: [],
+      saveInterests: [],
+      lastAccepted: null,
+    };
+  }
+  return state.transferInterest;
+}
+
 function getTransferInterests({ store }) {
   const state = store.activeCareer();
   if (!state || !state.snapshot) return null;
   if (!state.transferInterest) return null;
   return decorateTransferInterests(state.transferInterest, state);
+}
+
+function setTransferMode({ store, mode }) {
+  const state = store.activeCareer();
+  if (!state || !state.snapshot) throw new Error('Sincroniza tu partida una primera vez.');
+  const next = String(mode || '').trim().toLowerCase();
+  if (next !== 'realista' && next !== 'arcade') {
+    throw new Error('Modo de traspasos no válido. Usa: realista o arcade.');
+  }
+  state.transferMode = next;
+  ensureTransferInterestBase(state);
+  state.transferInterest = decorateTransferInterests(state.transferInterest, state);
+  store.saveCareer(state);
+  return { state, interests: state.transferInterest };
+}
+
+function listTransferClubs({ store, settings }) {
+  const state = store.activeCareer();
+  if (!state || !state.snapshot) throw new Error('Sincroniza tu partida una primera vez.');
+  if (!settings?.savePath) throw new Error('No hay ninguna partida seleccionada en los ajustes.');
+  const career = readSave(settings.savePath);
+  const res = listAllPlayableClubs(career, state.snapshot, state);
+  const windowStatus = getTransferWindowStatus(
+    career.save?.date || state.snapshot.gameDate,
+    career.transferWindows || state.snapshot.windows,
+  );
+  return {
+    ...res,
+    transferMode: state.transferMode === 'arcade' ? 'arcade' : 'realista',
+    windowStatus,
+  };
 }
 
 async function refreshTransferInterests({ store, settings, progress }) {
@@ -4605,18 +4655,40 @@ function acceptTransferInterest({ store, settings, clubRef, mode = 'auto', offer
   const state = store.activeCareer();
   if (!state || !state.snapshot) throw new Error('Sincroniza tu partida una primera vez.');
   if (!settings?.savePath) throw new Error('No hay ninguna partida seleccionada en los ajustes.');
+  const career = readSave(settings.savePath);
+  const windowStatus = getTransferWindowStatus(
+    career.save?.date || state.snapshot.gameDate,
+    career.transferWindows || state.snapshot.windows,
+  );
+  // Restricción obligatoria en AMBOS modos (realista y arcade): solo verano o invierno.
+  if (!windowStatus.open) {
+    throw new Error(windowStatus.message);
+  }
+
   const targetRef = Number(clubRef);
   if (!Number.isFinite(targetRef) || targetRef <= 0) throw new Error('Club no válido.');
-  if (targetRef === Number(state.snapshot.club?.ref)) {
+  if (targetRef === Number(career.club?.ref ?? state.snapshot.club?.ref)) {
     throw new Error('Ese ya es tu club actual.');
   }
-  const activeOffers = (state.snapshot.player?.offers || []).filter((o) => o && o.status !== 'closed');
-  const isRealOffer = activeOffers.some((o) => Number(o.clubRef) === targetRef);
-  const entry = (state.transferInterest?.clubs || []).find((c) => Number(c.clubRef) === targetRef);
-  if (!isRealOffer && (!entry || !entry.canAccept)) {
-    const clubName = entry?.clubName || `Club ${targetRef >>> 14}`;
-    const prob = entry?.probability ?? 0;
-    throw new Error(`${clubName} solo te está siguiendo (${prob}%). Necesitas una oferta concreta (≥ 50% y al menos 6 partidos) para aceptar el traspaso.`);
+  const targetTeam = career.teams?.get?.(targetRef);
+  if (!targetTeam) throw new Error('Ese club no existe en la partida.');
+
+  const transferMode = state.transferMode === 'arcade' ? 'arcade' : 'realista';
+  if (transferMode === 'realista') {
+    const activeOffers = (state.snapshot.player?.offers || []).filter((o) => o && o.status !== 'closed');
+    const isRealOffer = activeOffers.some((o) => Number(o.clubRef) === targetRef);
+    const entry = (state.transferInterest?.clubs || []).find((c) => Number(c.clubRef) === targetRef);
+    if (!isRealOffer && (!entry || !entry.canAccept)) {
+      const clubName = entry?.clubName || targetTeam.name || `Club ${targetRef >>> 14}`;
+      const prob = entry?.probability ?? 0;
+      throw new Error(`${clubName} solo te está siguiendo (${prob}%). Necesitas una oferta concreta (≥ 50% y al menos 6 partidos) para aceptar el traspaso.`);
+    }
+  } else {
+    // Modo Arcade: permite forzar a cualquier club real jugable (nunca selecciones nacionales).
+    const { clubs } = listAllPlayableClubs(career, state.snapshot, state);
+    if (!clubs.some((c) => Number(c.clubRef) === targetRef)) {
+      throw new Error(`${targetTeam.name} no es un club jugable válido para fichar (no puedes fichar por una selección).`);
+    }
   }
 
   const backupDir = path.join(store.dir, 'careers', state.careerId, 'backups');
@@ -4900,4 +4972,4 @@ Rules:
   };
 }
 
-module.exports = { getTransferInterests, refreshTransferInterests, acceptTransferInterest, getXpProgression, xpSetMode, xpQueue, xpUnqueue, xpReset, xpApply, xpSkillAdd, xpSkillRemove, xpSkillUnqueue, xpSkillReset, xpSkillCap, xpSkillApply, startLifeInterview, submitLifeInterview, answerLifeMediaOffer, diffBio, addHooks, getNarrativeMemory, dismissNarrativeArc, clearNarrativeQuestions, savePrivacy, savePersona, updateAgent, generateBackstory, saveSquadBirthdays, resetCareer, saveNationalPaper, saveClubAlias, saveLifeEvents, calibrateCareerLifeHub, buyLifeAsset, sellLifeAsset, getSponsorCatalog, addLifeSponsor, updateLifeSponsor, removeLifeSponsor, answerLifeSponsorOffer, answerLifeBiddingWar, answerLifeOneTimeDeal, completeLifeObligation, rescheduleLifeObligation, doLifeAction, answerLifeDilemma, setLifeMedia, ensureLifeHub, calendarAdvance, getCalendarAgenda, resolveLifeCalendarDecision, flipCalendarBirthdayShift, scheduleCalendarActivity, runDailyAiPulse, calendarSetMode, calendarAddEvent, calendarRemoveEvent, applyLifeSaveEffects, dismissLifeSaveEffects, noteKeyMemory, privacyMapFor, previewMasked, getAiAuditLog, conductApply, pollOptions, pollPercents, bigEdition, pressPanel, emitInterviewSilenceReactions, transcribeDictation, chatFacts, kopInteractionFacts, pressFacts, mailReplyFacts, gameDirFor, loadScores, addEditionPosts, writeDiscussions, writeTransversale, transversaleDesk, transversaleFacts, pressMoments, transversalePlan, articleProblems, loadState, refreshEmblems, followAccount, updateProfile, PROFILE_COLORS, sync, post, likePost, repostPost, replyToPost, replyMail, sendDm, sendHuddle, readHuddle, newCareerInfo, factsFor, refreshMedia, openPress, submitPress, skipPress, alteredQuotes, mentionDirectory, setAgentStance, setTransferRequest, redirectOffer, transversaleBrief, influenceView, influenceSearch, influenceRequest, influenceApply };
+module.exports = { getTransferInterests, setTransferMode, listTransferClubs, refreshTransferInterests, acceptTransferInterest, getXpProgression, xpSetMode, xpQueue, xpUnqueue, xpReset, xpApply, xpSkillAdd, xpSkillRemove, xpSkillUnqueue, xpSkillReset, xpSkillCap, xpSkillApply, startLifeInterview, submitLifeInterview, answerLifeMediaOffer, diffBio, addHooks, getNarrativeMemory, dismissNarrativeArc, clearNarrativeQuestions, savePrivacy, savePersona, updateAgent, generateBackstory, saveSquadBirthdays, resetCareer, saveNationalPaper, saveClubAlias, saveLifeEvents, calibrateCareerLifeHub, buyLifeAsset, sellLifeAsset, getSponsorCatalog, addLifeSponsor, updateLifeSponsor, removeLifeSponsor, answerLifeSponsorOffer, answerLifeBiddingWar, answerLifeOneTimeDeal, completeLifeObligation, rescheduleLifeObligation, doLifeAction, answerLifeDilemma, setLifeMedia, ensureLifeHub, calendarAdvance, getCalendarAgenda, resolveLifeCalendarDecision, flipCalendarBirthdayShift, scheduleCalendarActivity, runDailyAiPulse, calendarSetMode, calendarAddEvent, calendarRemoveEvent, applyLifeSaveEffects, dismissLifeSaveEffects, noteKeyMemory, privacyMapFor, previewMasked, getAiAuditLog, conductApply, pollOptions, pollPercents, bigEdition, pressPanel, emitInterviewSilenceReactions, transcribeDictation, chatFacts, kopInteractionFacts, pressFacts, mailReplyFacts, gameDirFor, loadScores, addEditionPosts, writeDiscussions, writeTransversale, transversaleDesk, transversaleFacts, pressMoments, transversalePlan, articleProblems, loadState, refreshEmblems, followAccount, updateProfile, PROFILE_COLORS, sync, post, likePost, repostPost, replyToPost, replyMail, sendDm, sendHuddle, readHuddle, newCareerInfo, factsFor, refreshMedia, openPress, submitPress, skipPress, alteredQuotes, mentionDirectory, setAgentStance, setTransferRequest, redirectOffer, transversaleBrief, influenceView, influenceSearch, influenceRequest, influenceApply };
