@@ -4485,6 +4485,7 @@ function xpApply({ store, settings }) {
     backupDir: path.join(store.dir, 'careers', state.careerId, 'backups'),
     playerId: state.snapshot.player.id,
     deltas,
+    allowGameOpen: Boolean(settings?.allowMainMenuSave),
   });
   const summary = commitXpPending(state, r);
   store.saveCareer(state);
@@ -4553,6 +4554,7 @@ function xpSkillApply({ store, settings }) {
     playerId: state.snapshot.player.id,
     add: pendingAdds,
     remove: pendingRemoves,
+    allowGameOpen: Boolean(settings?.allowMainMenuSave),
   });
   const summary = commitSkillPending(state, { ...r, skillsOwned: r.after });
   store.saveCareer(state);
@@ -4699,6 +4701,7 @@ function acceptTransferInterest({ store, settings, clubRef, mode = 'auto', offer
     toRef: targetRef,
     mode,
     offerId,
+    allowGameOpen: Boolean(settings?.allowMainMenuSave),
   });
 
   const at = new Date().toISOString();

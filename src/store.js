@@ -16,6 +16,7 @@ const DEFAULT_SETTINGS = {
   offerRedirect: false, // réorienter une vraie offre vers un autre club en modifiant la sauvegarde (expérimental)
   influenceWrites: false, // écrire dans la sauvegarde les décisions obtenues par l'influence : formation, transferts (expérimental)
   lifeSaveEffects: false, // écrire les effets Ma vie (forme, confiance coach) dans la sauvegarde (expérimental)
+  allowMainMenuSave: false, // permitir aplicar atributos/skills/fichajes con FL27 abierto en el menú principal (NO con BAL cargado)
   calendarMode: 'basic', // 'basic' (synchro directe) ou 'full' (calendrier jour par jour sans spoiler)
   sponsorMode: 'realistic', // 'realistic' (offres, enchères, exclusivités) ou 'custom' (édition manuelle)
   eventMode: 'realistic', // 'realistic' (anniversaires, vie quotidienne, décisions) ou 'games_only' (matchs seulement)

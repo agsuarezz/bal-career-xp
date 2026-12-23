@@ -39,6 +39,9 @@ function checkSettingsUpdate(update, current = {}, { peek = null } = {}) {
     out.gameDir = out.gameDir.trim();
     if (out.gameDir && out.gameDir !== current.gameDir && !validGameDir(out.gameDir)) throw new Error('Ce dossier du jeu n’existe pas.');
   }
+  if ('allowMainMenuSave' in out) {
+    out.allowMainMenuSave = Boolean(out.allowMainMenuSave);
+  }
   return out;
 }
 

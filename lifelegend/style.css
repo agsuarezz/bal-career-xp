@@ -4802,6 +4802,11 @@ html, body { height: 100%; overflow: hidden; background: var(--sh-back); }
 .xp-mode-btn:disabled { opacity: .5; cursor: not-allowed; }
 .xp-mode-info { font-size: 12px; color: var(--ink-2); line-height: 1.4; }
 .xp-mode-info b { color: var(--gold-ink); }
+.xp-mainmenu-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 0 0 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface-2); }
+.xp-mainmenu-row.is-on { border-color: color-mix(in srgb, var(--warn) 50%, transparent); background: var(--warn-soft); }
+.xp-mainmenu-toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--ink); cursor: pointer; user-select: none; }
+.xp-mainmenu-toggle input { width: 15px; height: 15px; margin: 0; accent-color: var(--gold); }
+.xp-mainmenu-warn { margin: 6px 0 0; padding: 7px 10px; border-left: 3px solid var(--warn); border-radius: var(--r-s); background: var(--warn-soft); color: var(--warn); font-size: 12px; font-weight: 600; line-height: 1.4; }
 .xp-tile-gold { border-color: var(--gold) !important; background: color-mix(in srgb, var(--gold) 12%, var(--surface-2)) !important; }
 .xp-tile-gold b { color: var(--gold); }
 .xp-arrow { color: var(--gold); font-size: 0.9em; }

@@ -76,12 +76,14 @@ function abilitiesInData(source, { playerId, deltas = {} } = {}) {
   };
 }
 
-function applyAbilityUpgrades({ savePath, backupDir, playerId, deltas }) {
+function applyAbilityUpgrades({ savePath, backupDir, playerId, deltas, allowGameOpen = false, gameRunning } = {}) {
   let expected = null;
   return writeInSave({
     savePath,
     backupDir,
     tag: 'xpstats',
+    allowGameOpen: Boolean(allowGameOpen),
+    ...(typeof gameRunning === 'function' ? { gameRunning } : {}),
     edit: (data) => {
       const r = abilitiesInData(data, { playerId, deltas });
       expected = r.after;

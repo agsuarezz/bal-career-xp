@@ -224,6 +224,7 @@ function acceptTransferInSave({
   toRef,
   mode = 'auto',
   offerId = null,
+  allowGameOpen = false,
   gameRunning = defaultGameRunning,
 } = {}) {
   if (!savePath) throw new Error('No hay ninguna partida de Football Life 2027 seleccionada.');
@@ -233,15 +234,18 @@ function acceptTransferInSave({
     throw new Error('Referencia de club destino inválida.');
   }
 
+  const runningCheck = allowGameOpen ? () => false : gameRunning;
   // Verificación temprana de juego cerrado con mensaje claro en español (safeSaveWrite vuelve a comprobarlo bajo lock).
-  let running = false;
-  try {
-    running = Boolean(gameRunning());
-  } catch {
-    throw new Error('No se pudo comprobar si Football Life 2027 está cerrado: no se ha modificado nada. Inténtalo de nuevo.');
-  }
-  if (running) {
-    throw new Error('Football Life 2027 está abierto: guarda tu partida, cierra el juego y vuelve a intentarlo.');
+  if (!allowGameOpen) {
+    let running = false;
+    try {
+      running = Boolean(runningCheck());
+    } catch {
+      throw new Error('No se pudo comprobar si Football Life 2027 está cerrado: no se ha modificado nada. Inténtalo de nuevo.');
+    }
+    if (running) {
+      throw new Error('Football Life 2027 está abierto: guarda tu partida, cierra el juego y vuelve a intentarlo.');
+    }
   }
 
   // Inspección previa para resolver el modo óptimo (y evitar tocar el archivo si la oferta ya existe).
@@ -287,7 +291,7 @@ function acceptTransferInSave({
     savePath,
     backupDir,
     tag: 'transfer',
-    gameRunning,
+    gameRunning: runningCheck,
     edit: (source) => {
       const career = readCareer(savePath);
       if (playerId != null && career.player.id !== playerId) {

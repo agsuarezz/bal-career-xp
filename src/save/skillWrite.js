@@ -195,19 +195,23 @@ function applySkillChanges({
   playerId,
   add = [],
   remove = [],
+  allowGameOpen = false,
   gameRunning = defaultGameRunning,
 } = {}) {
   if (!savePath) throw new Error('No hay ninguna partida de Football Life 2027 seleccionada.');
   if (!backupDir) throw new Error('No se indicó la carpeta de copias de seguridad.');
 
-  let running = false;
-  try {
-    running = Boolean(gameRunning());
-  } catch {
-    throw new Error('No se pudo comprobar si Football Life 2027 está cerrado: no se ha modificado nada. Inténtalo de nuevo.');
-  }
-  if (running) {
-    throw new Error('Football Life 2027 está abierto: guarda tu partida, cierra el juego y vuelve a intentarlo.');
+  const runningCheck = allowGameOpen ? () => false : gameRunning;
+  if (!allowGameOpen) {
+    let running = false;
+    try {
+      running = Boolean(runningCheck());
+    } catch {
+      throw new Error('No se pudo comprobar si Football Life 2027 está cerrado: no se ha modificado nada. Inténtalo de nuevo.');
+    }
+    if (running) {
+      throw new Error('Football Life 2027 está abierto: guarda tu partida, cierra el juego y vuelve a intentarlo.');
+    }
   }
 
   let beforeProf = null;
@@ -218,7 +222,7 @@ function applySkillChanges({
     savePath,
     backupDir,
     tag: 'xpskills',
-    gameRunning,
+    gameRunning: runningCheck,
     edit: (data) => {
       const profileAt = PLAYER_REC - PROFILE_BEFORE_ID;
       beforeProf = readPlayerProfile(data, PLAYER_REC);

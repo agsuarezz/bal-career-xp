@@ -7879,6 +7879,28 @@ async function runXpAction(fn, okMsg = null) {
   }
 }
 
+const MAIN_MENU_WARN_SHORT = 'Modo menú principal activo: asegúrate de haber salido de BAL al menú principal antes de aplicar (no guardes con BAL abierto).';
+
+function confirmAllowMainMenuSave() {
+  return kConfirm({
+    title: '⚠️ Permitir aplicar desde el menú principal de FL27',
+    body: 'Esta opción permite aplicar atributos, habilidades y fichajes sin cerrar Football Life 2027, siempre que estés en el menú principal.\n\n'
+      + '⚠️ CUIDADO: NO apliques ni guardes con el modo Ser una Leyenda (BAL) cargado, porque el juego puede sobrescribir o corromper la partida al guardar o autoguardar.\n\n'
+      + 'Pasos seguros:\n'
+      + '1) Guarda en BAL y sal al menú principal de FL27.\n'
+      + '2) Pulsa Aplicar en LifeLegend.\n'
+      + '3) Vuelve a entrar en BAL y carga tu partida.',
+    ok: 'Entendido, activar',
+    cancel: 'Cancelar',
+  });
+}
+
+function mainMenuWarnHtml() {
+  return settings?.allowMainMenuSave
+    ? `<p class="xp-mainmenu-warn">${esc(MAIN_MENU_WARN_SHORT)}</p>`
+    : '';
+}
+
 function xpProgressionCard(s) {
   const prof = s?.player?.profile;
   if (!prof?.abilities) return '';
@@ -7900,7 +7922,8 @@ function xpProgressionCard(s) {
         const from = xp.baseAbilities[k], to = xp.effectiveAbilities[k];
         return `<span class="xp-chip">${esc(tr(ABILITY_LABELS[k] || k))} ${from} → <b>${to}</b></span>`;
       }).join('')}</div>
-      <p class="sc-fine">Al aplicar, se guarda copia de seguridad automática y se escriben los cambios en tu partida (requiere cerrar Football Life 2027).</p>
+      <p class="sc-fine">${settings?.allowMainMenuSave ? 'Al aplicar, se guarda copia de seguridad automática y se escriben los cambios en tu partida.' : 'Al aplicar, se guarda copia de seguridad automática y se escriben los cambios en tu partida (requiere cerrar Football Life 2027).'}</p>
+      ${mainMenuWarnHtml()}
     </div>
     <div class="xp-pending-acts">
       <button type="button" class="xp-btn ghost" data-sk="xpreset"${xpBusy ? ' disabled' : ''}>Deshacer todo</button>
@@ -7967,8 +7990,20 @@ function xpProgressionCard(s) {
     <span class="xp-mode-info"><b>Modo ${esc(activeMode.label)}</b> · ${fmtMult(activeMode.gainMult)}× XP · Coste ${fmtMult(activeMode.costMult)}×${activeMode.desc ? ` — ${esc(activeMode.desc)}` : ''}</span>
   </div>`;
 
+  const allowMM = Boolean(settings?.allowMainMenuSave);
+  const mainMenuBarHtml = `<div class="xp-mainmenu-row${allowMM ? ' is-on' : ''}">
+    <label class="xp-mainmenu-toggle">
+      <input type="checkbox" id="xp-mainmenu-toggle"${allowMM ? ' checked' : ''}${xpBusy ? ' disabled' : ''}>
+      <span>Permitir aplicar desde el menú principal de FL27</span>
+    </label>
+    ${allowMM
+      ? `<span class="xp-mode-info"><b>Activo</b> · No guardes con BAL abierto</span>`
+      : `<span class="xp-mode-info">Por seguridad, exige FL27 cerrado</span>`}
+  </div>${allowMM ? `<p class="xp-mainmenu-warn">${esc(MAIN_MENU_WARN_SHORT)}</p>` : ''}`;
+
   return scCard('Progresión XP · Mejorar atributos', `
     ${modeBarHtml}
+    ${mainMenuBarHtml}
     <div class="sc-tiles four xp-tiles">
       <div class="sc-tile"><small>Media estimada</small><b class="xp-ovr">${ovrHtml}</b></div>
       <div class="sc-tile xp-tile-gold"><small>XP disponible</small><b>${fmtNum(xp.available)} XP</b></div>
@@ -8038,7 +8073,8 @@ function xpSkillsCard(s) {
           return `<span class="xp-chip">− ${esc(it?.name || `#${code}`)} (0 XP)</span>`;
         }).join('')}
       </div>
-      <p class="sc-fine">Al aplicar, se crea copia de seguridad automática y se actualizan los bits de habilidades en tu partida (requiere cerrar Football Life 2027). Quitar habilidades no reembolsa XP.</p>
+      <p class="sc-fine">${settings?.allowMainMenuSave ? 'Al aplicar, se crea copia de seguridad automática y se actualizan los bits de habilidades en tu partida. Quitar habilidades no reembolsa XP.' : 'Al aplicar, se crea copia de seguridad automática y se actualizan los bits de habilidades en tu partida (requiere cerrar Football Life 2027). Quitar habilidades no reembolsa XP.'}</p>
+      ${mainMenuWarnHtml()}
     </div>
     <div class="xp-pending-acts">
       <button type="button" class="xp-btn ghost" data-sk="xpsreset"${xpBusy ? ' disabled' : ''}>Deshacer cambios</button>
@@ -9393,6 +9429,25 @@ function renderSkills(page) {
   const goMarket = page.querySelector('#sk-go-market');
   if (goMarket) goMarket.onclick = () => go('market');
 
+  const mmToggle = page.querySelector('#xp-mainmenu-toggle');
+  if (mmToggle) {
+    mmToggle.onchange = async () => {
+      const next = mmToggle.checked;
+      if (next) {
+        const ok = await confirmAllowMainMenuSave();
+        if (!ok) { mmToggle.checked = false; return; }
+      }
+      try {
+        settings = await live.saveSettings({ allowMainMenuSave: next });
+        toast(next ? 'Modo menú principal activado: recuerda salir de BAL antes de aplicar.' : 'Modo menú principal desactivado (exige FL27 cerrado).');
+        render();
+      } catch (err) {
+        mmToggle.checked = !next;
+        toast(err?.message || 'No se pudo actualizar el ajuste.', true);
+      }
+    };
+  }
+
   const capToggle = page.querySelector('#xps-cap-toggle');
   if (capToggle) {
     capToggle.onchange = () => {
@@ -9470,7 +9525,9 @@ function mkForceConfirmCopy(club) {
   return `Modo Arcade: vas a forzar el traspaso de tu jugador a ${club.clubName} (${club.league || 'Liga'}) directamente en tu partida de Football Life 2027.\n\n`
     + `• Se aplica usando el método más seguro disponible (oferta abierta, redirección de oferta o fichaje directo con dorsal y plantilla).\n`
     + `• Tus 25 atributos y habilidades quedan intactos.\n`
-    + `• Football Life 2027 debe estar CERRADO.\n`
+    + (settings?.allowMainMenuSave
+      ? `• ⚠️ ${MAIN_MENU_WARN_SHORT}\n`
+      : `• Football Life 2027 debe estar CERRADO.\n`)
     + `• Se creará una copia de seguridad automática (avant-transfer) con verificación de cifrado y lectura.\n\n`
     + `¿Forzar fichaje por ${club.clubName}?`;
 }
@@ -9535,7 +9592,9 @@ function mkAcceptConfirmCopy(club) {
     + `1. Si ya tienes una oferta real abierta de ${club.clubName}, te avisará sin modificar el archivo.\n`
     + `2. Si tienes otra oferta real pendiente con dossier interno, la redirigirá a ${club.clubName} para que la firmes en el juego.\n`
     + `3. Si no hay ofertas abiertas, ejecutará el fichaje directo a ${club.clubName} (plantillas, dorsal, alineación y mensaje de llegada; tus 25 atributos quedan intactos).\n\n`
-    + `• Football Life 2027 debe estar CERRADO.\n`
+    + (settings?.allowMainMenuSave
+      ? `• ⚠️ ${MAIN_MENU_WARN_SHORT}\n`
+      : `• Football Life 2027 debe estar CERRADO.\n`)
     + `• Se creará una copia de seguridad automática (avant-transfer) con verificación de cifrado y lectura.\n\n`
     + `¿Quieres aceptar a ${club.clubName}?`;
 }
@@ -9915,6 +9974,7 @@ function renderMarket(page) {
     </header>
     ${modeBarHtml}
     ${windowBannerHtml}
+    ${mainMenuWarnHtml()}
     ${feedbackHtml}
     ${transferMode === 'arcade' ? arcadeHtml : `${scoutingHtml}${metaNote}${realistHtml}`}
     ${inGameHtml}
@@ -13175,7 +13235,8 @@ async function renderSettings(page) {
       <p class="fineprint">${tr('Chaque carrière a son fichier ({first} pour {name01}, {second} pour la 02…), dans {path}. Ferme le jeu (ou sauvegarde) avant de synchroniser.', { first: '<code>BL00000000</code>', second: '<code>BL00000001</code>', name01: quote(tr('Vers une Légende 01')), path: 'Documents\\SPGAME\\Football Life\\2027\\save' })}</p>`),
     `<div id="key-help"></div>`,
     rgRow('', tr('Synchronisation automatique'), rgSwitch('autosync', settings.autoSync, tr('Synchroniser automatiquement dès que le jeu sauvegarde la carrière'), 'LifeLegend detecta cuándo el juego guarda tu carrera y actualiza XP y mercado automáticamente.')
-      + rgSwitch('autolatestsave', settings.autoLatestSave, tr('Charger automatiquement la sauvegarde modifiée la plus récente'), 'Si usas varios slots (BL00000000, BL00000001…), LifeLegend carga el más reciente.')),
+      + rgSwitch('autolatestsave', settings.autoLatestSave, tr('Charger automatiquement la sauvegarde modifiée la plus récente'), 'Si usas varios slots (BL00000000, BL00000001…), LifeLegend carga el más reciente.')
+      + rgSwitch('allowmainmenusave', Boolean(settings.allowMainMenuSave), 'Permitir aplicar desde el menú principal de FL27', 'Permite aplicar XP, habilidades y fichajes sin cerrar el juego siempre que estés en el menú principal. NUNCA guardes ni apliques con el modo Ser una Leyenda (BAL) cargado.')),
     rgRow('rg-names', tr('Noms des joueurs'), `<p class="fineprint">${tr('Dossier du jeu')}${colon()} <code id="game-dir">${esc(settings.gameDir || tr('détection automatique…'))}</code></p>
       <button class="btn" id="browse-game">${tr('Choisir le dossier du jeu…')}</button>
       <p class="fineprint">Carpeta de Football Life 2027 usada para leer nombres reales de clubes, jugadores y escudos.</p>`),
@@ -13274,6 +13335,14 @@ async function renderSettings(page) {
     };
   }
   $('#language').onchange = () => { $('#rg-flag').textContent = LANG_FLAGS[$('#language').value] || ''; };
+  const allowMmEl = $('#allowmainmenusave');
+  if (allowMmEl) {
+    allowMmEl.onchange = async () => {
+      if (!allowMmEl.checked) return;
+      const ok = await confirmAllowMainMenuSave();
+      if (!ok) allowMmEl.checked = false;
+    };
+  }
   // Annuler : on oublie ce qui n'est pas enregistré, la page se redessine sur les réglages en cours (même onglet).
   $('#rg-cancel').onclick = () => { pendingSave = null; pendingGameDir = null; pendingClipsDir = null; applyTheme(); render(); };
   // Le thème, une palette ou un nuancier : l'aperçu suit tout de suite. Une palette remplit les six nuanciers ; un
@@ -13412,6 +13481,7 @@ async function saveSettings() {
     baseUrl: providers[$('#provider').value]?.editableBaseUrl ? $('#baseurl').value.trim() : '',
     autoSync: Boolean($('#autosync')?.checked),
     autoLatestSave: Boolean($('#autolatestsave')?.checked),
+    allowMainMenuSave: $('#allowmainmenusave') ? Boolean($('#allowmainmenusave').checked) : Boolean(settings.allowMainMenuSave),
     autoUpdateCheck: $('#autoupdatecheck') ? $('#autoupdatecheck').checked : (settings.autoUpdateCheck !== false),
     offerRedirect: $('#offerredirect') ? $('#offerredirect').checked : Boolean(settings.offerRedirect),
     influenceWrites: $('#influencewrites') ? $('#influencewrites').checked : Boolean(settings.influenceWrites),

@@ -197,8 +197,9 @@ function transferInData(source, { playerId, fromRef, toRef, news }) {
 
 // Écriture dans le fichier de sauvegarde : jeu fermé, verrou partagé, copie de sécurité, écriture puis relecture
 // (src/save/safeWrite.js).
-function writeInSave({ savePath, backupDir, edit, check, tag = 'influence' }) {
-  const { result, backup } = safeSaveWrite({ savePath, backupDir, tag, gameRunning, edit, check });
+function writeInSave({ savePath, backupDir, edit, check, tag = 'influence', allowGameOpen = false, gameRunning: checkGameRunning = gameRunning }) {
+  const runningCheck = allowGameOpen ? () => false : checkGameRunning;
+  const { result, backup } = safeSaveWrite({ savePath, backupDir, tag, gameRunning: runningCheck, edit, check });
   return { ...result, data: undefined, backup };
 }
 
