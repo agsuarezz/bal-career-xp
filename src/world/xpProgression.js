@@ -130,7 +130,21 @@ const POS_WEIGHTS = {
   AG: { speed: 0.17, acceleration: 0.16, dribbling: 0.16, ballControl: 0.14, finishing: 0.12, offensiveAwareness: 0.10, tightPossession: 0.08, loftedPass: 0.07 },
   AD: { speed: 0.17, acceleration: 0.16, dribbling: 0.16, ballControl: 0.14, finishing: 0.12, offensiveAwareness: 0.10, tightPossession: 0.08, loftedPass: 0.07 },
   SA: { offensiveAwareness: 0.17, finishing: 0.16, ballControl: 0.15, dribbling: 0.14, lowPass: 0.11, acceleration: 0.10, speed: 0.09, kickingPower: 0.08 },
-  AC: { offensiveAwareness: 0.22, finishing: 0.24, ballControl: 0.12, kickingPower: 0.10, speed: 0.09, acceleration: 0.08, heading: 0.08, physicalContact: 0.07 },
+  AC: {
+    offensiveAwareness: 0.16,
+    finishing: 0.18,
+    ballControl: 0.10,
+    dribbling: 0.08,
+    tightPossession: 0.06,
+    lowPass: 0.04,
+    heading: 0.07,
+    kickingPower: 0.08,
+    speed: 0.06,
+    acceleration: 0.06,
+    jump: 0.04,
+    physicalContact: 0.05,
+    balance: 0.02,
+  },
 };
 
 function estimateOverall(abilities, position = 'AC') {
@@ -146,8 +160,11 @@ function estimateOverall(abilities, position = 'AC') {
     }
   }
   if (!totalW) return 70;
-  // Ligero ajuste (+1) porque PES/FL suele dar 1–2 puntos por encima de la media pura ponderada.
-  return Math.max(40, Math.min(99, Math.round(sum / totalW + 1)));
+  const avg = sum / totalW;
+  // Curva calibrada estilo PES 2021 / FL27: en DC (AC) la fórmula tiene mayor pendiente
+  // y resta una constante (verificado con DC cazagoles real en FL27 = 72).
+  const raw = position === 'AC' ? (1.25 * avg - 20.5) : avg;
+  return Math.max(40, Math.min(99, Math.round(raw)));
 }
 
 // Coste de subir +1 un atributo: escala progresivamente con la media (OVR) y con el nivel actual del atributo.
