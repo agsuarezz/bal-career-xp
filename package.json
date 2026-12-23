@@ -1,0 +1,11 @@
+{
+  "name": "lifelegend",
+  "productName": "LifeLegend",
+  "version": "2.0.0",
+  "description": "LifeLegend : l'internet de ta carrière Become a Legend (SP Football Life 2027, eFootball PES 2021), écrit par l'IA à partir de ta sauvegarde.",
+  "main": "main.js",
+  "license": "MIT",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.133.0"
+  }
+}
