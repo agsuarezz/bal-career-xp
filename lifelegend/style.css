@@ -4851,6 +4851,38 @@ html, body { height: 100%; overflow: hidden; background: var(--sh-back); }
 .xp-log li small { color: var(--ink-3); margin-left: 6px; }
 .xp-log li em { font-style: normal; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
+/* Estado de forma (Flecha) */
+.fa-seg { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.fa-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: var(--r-pill); background: var(--surface-2); color: var(--ink-2); font-size: 12px; font-weight: 600; cursor: pointer; transition: background var(--t-fast) ease, color var(--t-fast) ease, border-color var(--t-fast) ease; }
+.fa-btn:hover:not(:disabled):not(.on) { color: var(--ink); border-color: var(--ink-3); }
+.fa-btn:disabled { opacity: .45; cursor: not-allowed; }
+.fa-sym { font-size: 14px; font-weight: 800; line-height: 1; }
+.fa-btn.fa-game.on { background: var(--gold); border-color: var(--gold); color: var(--on-gold); }
+.fa-btn.fa-down .fa-sym { color: #ef4444; }
+.fa-btn.fa-down.on { background: #dc2626; border-color: #ef4444; color: #fff; }
+.fa-btn.fa-down.on .fa-sym { color: #fff; }
+.fa-btn.fa-down-mid .fa-sym { color: #f97316; }
+.fa-btn.fa-down-mid.on { background: #ea580c; border-color: #fb923c; color: #fff; }
+.fa-btn.fa-down-mid.on .fa-sym { color: #fff; }
+.fa-btn.fa-flat .fa-sym { color: #eab308; }
+.fa-btn.fa-flat.on { background: #ca8a04; border-color: #facc15; color: #fff; }
+.fa-btn.fa-flat.on .fa-sym { color: #fff; }
+.fa-btn.fa-up-mid .fa-sym { color: #22c55e; }
+.fa-btn.fa-up-mid.on { background: #16a34a; border-color: #4ade80; color: #fff; }
+.fa-btn.fa-up-mid.on .fa-sym { color: #fff; }
+.fa-btn.fa-up .fa-sym { color: #38bdf8; }
+.fa-btn.fa-up.on { background: #0284c7; border-color: #38bdf8; color: #fff; }
+.fa-btn.fa-up.on .fa-sym { color: #fff; }
+.fa-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: var(--r-pill); font-size: 12px; font-weight: 700; background: var(--surface-2); border: 1px solid var(--line-2); }
+.fa-badge.fa-down { color: #ef4444; border-color: color-mix(in srgb, #ef4444 45%, transparent); }
+.fa-badge.fa-down-mid { color: #f97316; border-color: color-mix(in srgb, #f97316 45%, transparent); }
+.fa-badge.fa-flat { color: #eab308; border-color: color-mix(in srgb, #eab308 45%, transparent); }
+.fa-badge.fa-up-mid { color: #22c55e; border-color: color-mix(in srgb, #22c55e 45%, transparent); }
+.fa-badge.fa-up { color: #38bdf8; border-color: color-mix(in srgb, #38bdf8 45%, transparent); }
+.fa-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface-2); font-size: 12.5px; }
+.fa-foot-info { flex: 1 1 260px; min-width: 0; }
+.fa-foot-info .sc-fine { margin-top: 3px; }
+
 /* =====================================================================
    LifeLegend Lite — 2 vistas limpias: Habilidades y XP + Mercado / Interés
    ===================================================================== */

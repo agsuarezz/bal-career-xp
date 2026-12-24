@@ -7868,7 +7868,7 @@ async function runXpAction(fn, okMsg = null) {
     const res = await fn();
     if (res?.state) state = res.state;
     if (res?.summary) xpCache = { key: xpCacheKey(), data: res.summary, loading: null };
-    else xpCache = { key: null, data: null, loading: null };
+    else if (!res?.control) xpCache = { key: null, data: null, loading: null };
     if (okMsg) toast(typeof okMsg === 'function' ? okMsg(res) : okMsg);
     shouldRender = true;
   } catch (err) {
@@ -8148,6 +8148,53 @@ function xpSkillsCard(s) {
     ${catalogHtml}
     <p class="sc-fine">El saldo de XP se comparte con los atributos. Las habilidades especiales son más caras y escalan según cuántas tienes y tu media (OVR).</p>
   `, { cls: 'xp-card xps-card', end: `<small>${esc(countLabel)}</small>` });
+}
+
+const FORM_ARROW_OPTS = [
+  { level: 0, label: 'Muy mala', arrow: '↓', cls: 'fa-down' },
+  { level: 1, label: 'Mala', arrow: '↘', cls: 'fa-down-mid' },
+  { level: 2, label: 'Normal', arrow: '→', cls: 'fa-flat' },
+  { level: 3, label: 'Buena', arrow: '↗', cls: 'fa-up-mid' },
+  { level: 4, label: 'Excelente', arrow: '↑', cls: 'fa-up' },
+];
+
+function formArrowCard(s) {
+  const prof = s?.player?.profile;
+  if (!prof) return '';
+  const curLevel = Number.isInteger(prof.formArrowLevel) ? prof.formArrowLevel : 2;
+  const curOpt = FORM_ARROW_OPTS[curLevel] || FORM_ARROW_OPTS[2];
+  const ctrl = state?.formArrowControl || { mode: 'game', level: null };
+  const isManual = ctrl.mode === 'manual' && Number.isInteger(Number(ctrl.level)) && Number(ctrl.level) >= 0 && Number(ctrl.level) <= 4;
+  const targetLevel = isManual ? Number(ctrl.level) : null;
+  const targetOpt = isManual ? FORM_ARROW_OPTS[targetLevel] : null;
+  const needsApply = isManual && targetLevel !== curLevel;
+
+  const gameBtn = `<button type="button" class="fa-btn fa-game${!isManual ? ' on' : ''}" data-sk="fagame" aria-pressed="${!isManual}"${xpBusy ? ' disabled' : ''}>Decidido por el juego</button>`;
+  const levelBtns = FORM_ARROW_OPTS.map((o) => {
+    const active = isManual && targetLevel === o.level;
+    return `<button type="button" class="fa-btn ${o.cls}${active ? ' on' : ''}" data-sk="fapick" data-v="${o.level}" aria-pressed="${active}"${xpBusy ? ' disabled' : ''}><span class="fa-sym">${o.arrow}</span><span>${esc(o.label)}</span></button>`;
+  }).join('');
+
+  let footHtml = '';
+  if (!isManual) {
+    footHtml = `<p class="sc-fine">Modo automático: <b>Football Life 2027</b> decide tu flecha de forma en cada partido (actual: <b>${esc(curOpt.label)} ${curOpt.arrow}</b>). La app no toca este valor.</p>`;
+  } else if (!needsApply) {
+    footHtml = `<div class="fa-foot"><span class="mk-chip win">✓ Aplicada en partida: ${esc(targetOpt.label)} ${targetOpt.arrow}</span><span class="sc-fine">Si FL27 vuelve a cambiar tu flecha tras un partido, podrás reaplicarla aquí con un clic.</span></div>`;
+  } else {
+    footHtml = `<div class="fa-foot">
+      <div class="fa-foot-info">
+        <span>En partida: <b>${esc(curOpt.label)} ${curOpt.arrow}</b> → Seleccionada: <b>${esc(targetOpt.label)} ${targetOpt.arrow}</b></span>
+        <p class="sc-fine">${settings?.allowMainMenuSave ? 'Se guardará copia de seguridad automática antes de escribir la flecha.' : 'Requiere Football Life 2027 cerrado (o activar el modo menú principal). Copia de seguridad automática.'}</p>
+        ${mainMenuWarnHtml()}
+      </div>
+      <button type="button" class="xp-btn primary" data-sk="faapply" data-v="${targetOpt.level}"${xpBusy ? ' disabled' : ''}>Aplicar ${esc(targetOpt.label)} ${targetOpt.arrow} a la partida</button>
+    </div>`;
+  }
+
+  return scCard('Estado de forma (Flecha)', `
+    <div class="fa-seg" role="group" aria-label="Control del estado de forma">${gameBtn}${levelBtns}</div>
+    ${footHtml}
+  `, { cls: 'xp-card fa-card', end: `<span class="fa-badge ${curOpt.cls}">${curOpt.arrow} ${esc(curOpt.label)}</span>` });
 }
 
 function profileCard(s) {
@@ -9407,6 +9454,7 @@ function renderSkills(page) {
       <button type="button" class="btn sk-quick-btn" id="sk-go-market">${hi('swap')}<span>Mercado / Interés${clubsN ? ` (${clubsN})` : ''}</span></button>
     </header>
     ${hero}
+    ${formArrowCard(s)}
     ${xpProgressionCard(s)}
     ${xpSkillsCard(s)}
     <div class="sk-two">
@@ -9471,6 +9519,9 @@ function renderSkills(page) {
       case 'xpsunq': runXpAction(() => live.xpSkillUnqueue(Number(v))); break;
       case 'xpsreset': runXpAction(() => live.xpSkillReset(), 'Cola de habilidades reiniciada.'); break;
       case 'xpsapply': runXpAction(() => live.xpSkillApply(), (r) => `Habilidades guardadas en tu partida (${r?.result?.changes?.join(', ') || 'OK'}). Cierra y abre Football Life 2027 para verlas.`); break;
+      case 'fagame': runXpAction(() => live.setFormArrow('game'), 'Estado de forma en modo «Decidido por el juego».'); break;
+      case 'fapick': runXpAction(() => live.setFormArrow('manual', Number(v))); break;
+      case 'faapply': runXpAction(() => live.applyFormArrow(Number(v)), (r) => `Estado de forma guardado en tu partida (${r?.result?.changes?.join(', ') || 'OK'}).`); break;
       case 'settings': go('settings'); break;
       default: break;
     }

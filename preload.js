@@ -96,6 +96,8 @@ contextBridge.exposeInMainWorld('live', {
   xpSkillCap: (allowOverCap) => call('xp:skillCap', { allowOverCap }),
   xpSetMode: (mode) => call('xp:setMode', { mode }),
   xpSkillApply: () => call('xp:skillApply'),
+  setFormArrow: (mode, level = null) => call('formArrow:set', { mode, level }),
+  applyFormArrow: (level = null) => call('formArrow:apply', { level }),
   getTransferInterests: () => call('transfer:get'),
   refreshTransferInterests: () => call('transfer:refresh'),
   setTransferMode: (mode) => call('transfer:setMode', { mode }),

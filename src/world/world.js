@@ -25,6 +25,8 @@ const { seedSystemEvents, collectDueDecisions, collectObligationDecisions, resol
 const { applyLifeEffects } = require('../save/lifeEffectsWrite');
 const { applyAbilityUpgrades } = require('../save/abilityWrite');
 const { applySkillChanges } = require('../save/skillWrite');
+const { applyFormArrow, formArrowLabelEs } = require('../save/formArrowWrite');
+const { FORM_ARROWS } = require('../save/playerProfile');
 const { acceptTransferInSave } = require('../save/transferAcceptWrite');
 const {
   computeXpSummary, setXpMode, queueXpUpgrade, unqueueXpUpgrade, resetXpPending, commitXpPending,
@@ -4561,6 +4563,65 @@ function xpSkillApply({ store, settings }) {
   return { state, summary, result: r };
 }
 
+function formArrowSet({ store, mode, level = null }) {
+  const state = store.activeCareer();
+  if (!state || !state.snapshot) throw new Error('Sincroniza tu partida una primera vez.');
+  const nextMode = String(mode || 'game').trim().toLowerCase();
+  if (nextMode === 'game') {
+    state.formArrowControl = { mode: 'game', level: null, updatedAt: new Date().toISOString() };
+  } else if (nextMode === 'manual') {
+    const lv = Number(level);
+    if (!Number.isInteger(lv) || lv < 0 || lv > 4) {
+      throw new Error('Estado de forma no válido (elige entre 0 y 4).');
+    }
+    state.formArrowControl = { mode: 'manual', level: lv, updatedAt: new Date().toISOString() };
+  } else {
+    throw new Error('Modo de forma no válido. Usa: game o manual.');
+  }
+  store.saveCareer(state);
+  return { state, control: state.formArrowControl };
+}
+
+function formArrowApply({ store, settings, level = null }) {
+  const state = store.activeCareer();
+  if (!state || !state.snapshot) throw new Error('Sincroniza tu partida una primera vez.');
+  if (!settings?.savePath) throw new Error('No hay ninguna partida seleccionada en los ajustes.');
+
+  const target = level != null ? Number(level) : Number(state.formArrowControl?.level);
+  if (!Number.isInteger(target) || target < 0 || target > 4) {
+    throw new Error('Selecciona primero un estado de forma (Muy mala, Mala, Normal, Buena o Excelente).');
+  }
+
+  const career = readSave(settings.savePath);
+  if (career.player.id !== state.snapshot.player.id) {
+    throw new Error('La partida ya no corresponde a este jugador: sincroniza primero.');
+  }
+
+  const curLevel = career.player?.profile?.formArrowLevel;
+  let r;
+  if (curLevel === target) {
+    r = { ok: true, unchanged: true, before: curLevel, after: target, changes: [`Forma ya en ${formArrowLabelEs(target)}`] };
+  } else {
+    r = applyFormArrow({
+      savePath: settings.savePath,
+      backupDir: path.join(store.dir, 'careers', state.careerId, 'backups'),
+      playerId: state.snapshot.player.id,
+      level: target,
+      allowGameOpen: Boolean(settings?.allowMainMenuSave),
+    });
+  }
+
+  state.formArrowControl = { mode: 'manual', level: target, updatedAt: new Date().toISOString() };
+  for (const snap of [state.snapshot, state.saveSnapshot, state.syncedSnapshot]) {
+    if (snap?.player?.profile) {
+      snap.player.profile.formArrowLevel = target;
+      snap.player.profile.formArrow = FORM_ARROWS[target] ?? snap.player.profile.formArrow;
+    }
+  }
+  store.saveCareer(state);
+  return { state, control: state.formArrowControl, result: r };
+}
+
 function ensureTransferInterestBase(state) {
   if (!state.transferInterest) {
     state.transferInterest = {
@@ -4975,4 +5036,4 @@ Rules:
   };
 }
 
-module.exports = { getTransferInterests, setTransferMode, listTransferClubs, refreshTransferInterests, acceptTransferInterest, getXpProgression, xpSetMode, xpQueue, xpUnqueue, xpReset, xpApply, xpSkillAdd, xpSkillRemove, xpSkillUnqueue, xpSkillReset, xpSkillCap, xpSkillApply, startLifeInterview, submitLifeInterview, answerLifeMediaOffer, diffBio, addHooks, getNarrativeMemory, dismissNarrativeArc, clearNarrativeQuestions, savePrivacy, savePersona, updateAgent, generateBackstory, saveSquadBirthdays, resetCareer, saveNationalPaper, saveClubAlias, saveLifeEvents, calibrateCareerLifeHub, buyLifeAsset, sellLifeAsset, getSponsorCatalog, addLifeSponsor, updateLifeSponsor, removeLifeSponsor, answerLifeSponsorOffer, answerLifeBiddingWar, answerLifeOneTimeDeal, completeLifeObligation, rescheduleLifeObligation, doLifeAction, answerLifeDilemma, setLifeMedia, ensureLifeHub, calendarAdvance, getCalendarAgenda, resolveLifeCalendarDecision, flipCalendarBirthdayShift, scheduleCalendarActivity, runDailyAiPulse, calendarSetMode, calendarAddEvent, calendarRemoveEvent, applyLifeSaveEffects, dismissLifeSaveEffects, noteKeyMemory, privacyMapFor, previewMasked, getAiAuditLog, conductApply, pollOptions, pollPercents, bigEdition, pressPanel, emitInterviewSilenceReactions, transcribeDictation, chatFacts, kopInteractionFacts, pressFacts, mailReplyFacts, gameDirFor, loadScores, addEditionPosts, writeDiscussions, writeTransversale, transversaleDesk, transversaleFacts, pressMoments, transversalePlan, articleProblems, loadState, refreshEmblems, followAccount, updateProfile, PROFILE_COLORS, sync, post, likePost, repostPost, replyToPost, replyMail, sendDm, sendHuddle, readHuddle, newCareerInfo, factsFor, refreshMedia, openPress, submitPress, skipPress, alteredQuotes, mentionDirectory, setAgentStance, setTransferRequest, redirectOffer, transversaleBrief, influenceView, influenceSearch, influenceRequest, influenceApply };
+module.exports = { getTransferInterests, setTransferMode, listTransferClubs, refreshTransferInterests, acceptTransferInterest, getXpProgression, xpSetMode, xpQueue, xpUnqueue, xpReset, xpApply, xpSkillAdd, xpSkillRemove, xpSkillUnqueue, xpSkillReset, xpSkillCap, xpSkillApply, formArrowSet, formArrowApply, startLifeInterview, submitLifeInterview, answerLifeMediaOffer, diffBio, addHooks, getNarrativeMemory, dismissNarrativeArc, clearNarrativeQuestions, savePrivacy, savePersona, updateAgent, generateBackstory, saveSquadBirthdays, resetCareer, saveNationalPaper, saveClubAlias, saveLifeEvents, calibrateCareerLifeHub, buyLifeAsset, sellLifeAsset, getSponsorCatalog, addLifeSponsor, updateLifeSponsor, removeLifeSponsor, answerLifeSponsorOffer, answerLifeBiddingWar, answerLifeOneTimeDeal, completeLifeObligation, rescheduleLifeObligation, doLifeAction, answerLifeDilemma, setLifeMedia, ensureLifeHub, calendarAdvance, getCalendarAgenda, resolveLifeCalendarDecision, flipCalendarBirthdayShift, scheduleCalendarActivity, runDailyAiPulse, calendarSetMode, calendarAddEvent, calendarRemoveEvent, applyLifeSaveEffects, dismissLifeSaveEffects, noteKeyMemory, privacyMapFor, previewMasked, getAiAuditLog, conductApply, pollOptions, pollPercents, bigEdition, pressPanel, emitInterviewSilenceReactions, transcribeDictation, chatFacts, kopInteractionFacts, pressFacts, mailReplyFacts, gameDirFor, loadScores, addEditionPosts, writeDiscussions, writeTransversale, transversaleDesk, transversaleFacts, pressMoments, transversalePlan, articleProblems, loadState, refreshEmblems, followAccount, updateProfile, PROFILE_COLORS, sync, post, likePost, repostPost, replyToPost, replyMail, sendDm, sendHuddle, readHuddle, newCareerInfo, factsFor, refreshMedia, openPress, submitPress, skipPress, alteredQuotes, mentionDirectory, setAgentStance, setTransferRequest, redirectOffer, transversaleBrief, influenceView, influenceSearch, influenceRequest, influenceApply };

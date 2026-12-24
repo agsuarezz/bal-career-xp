@@ -534,6 +534,13 @@ app.whenReady().then(() => {
     logActivity(`habilidades aplicadas en la partida : ${(r.result?.changes || []).join(', ')}`);
     return r;
   });
+  handle('formArrow:set', ({ mode, level } = {}) => world.formArrowSet({ store, mode, level }));
+  handle('formArrow:apply', ({ level } = {}) => {
+    const r = world.formArrowApply({ store, settings: store.getSettings(), level });
+    refreshWatchedSnap();
+    logActivity(`estado de forma aplicado en la partida : ${(r.result?.changes || []).join(', ')}`);
+    return r;
+  });
   handle('transfer:get', () => world.getTransferInterests({ store }));
   handle('transfer:refresh', () => world.refreshTransferInterests({ store, settings: store.getSettings(), progress }));
   handle('transfer:setMode', ({ mode } = {}) => world.setTransferMode({ store, mode }));
