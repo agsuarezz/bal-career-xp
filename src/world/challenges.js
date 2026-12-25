@@ -69,6 +69,34 @@ function clubPointsInFixture(fixture, clubName) {
   return isClubWin(fixture, clubName) ? 3 : 0;
 }
 
+function parseScore(score) {
+  if (Array.isArray(score) && score.length === 2) return score;
+  if (typeof score === 'string' && score.includes('-')) {
+    const parts = score.split('-').map(Number);
+    if (parts.length === 2 && parts.every(Number.isFinite)) return parts;
+  }
+  return null;
+}
+
+function archivedEntryToFixture(m, clubName = null) {
+  return {
+    date: m.date,
+    home: m.home,
+    away: m.away,
+    competition: m.competition,
+    played: true,
+    score: parseScore(m.score),
+    ...(clubName ? { _club: clubName } : {}),
+    me: {
+      minutes: m.minutes,
+      starter: m.starter,
+      rating: m.rating,
+      goals: m.goals,
+      assists: m.assists,
+    },
+  };
+}
+
 function collectClubFixturesForMonth(state, snapshot, month) {
   const byKey = new Map();
   for (const f of snapshot?.fixtures || []) {
@@ -80,29 +108,30 @@ function collectClubFixturesForMonth(state, snapshot, month) {
   for (const m of collectPlayedMatches(state)) {
     if (!m?.date || !m.date.startsWith(month)) continue;
     if (!byKey.has(m.key)) {
-      let parsedScore = null;
-      if (typeof m.score === 'string' && m.score.includes('-')) {
-        const parts = m.score.split('-').map(Number);
-        if (parts.length === 2 && parts.every(Number.isFinite)) parsedScore = parts;
-      } else if (Array.isArray(m.score)) {
-        parsedScore = m.score;
-      }
-      byKey.set(m.key, {
-        date: m.date,
-        home: m.home,
-        away: m.away,
-        competition: m.competition,
-        played: true,
-        score: parsedScore,
-        me: {
-          minutes: m.minutes,
-          starter: m.starter,
-          rating: m.rating,
-          goals: m.goals,
-          assists: m.assists,
-        },
-      });
+      byKey.set(m.key, archivedEntryToFixture(m));
     }
+  }
+  return [...byKey.values()].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+}
+
+/**
+ * Collect all club fixtures across the given season, combining current snapshot
+ * fixtures with archived club logs so mid-season transfers keep season totals.
+ */
+function collectSeasonClubFixtures(state, snapshot, season) {
+  const byKey = new Map();
+  const targetSeason = season || snapshot?.season || '';
+  for (const [k, s] of Object.entries(state?.seasons || {})) {
+    if (targetSeason && !k.startsWith(`${targetSeason}|`) && s?.season !== targetSeason) continue;
+    for (const m of s?.log || []) {
+      if (!m?.date) continue;
+      const fx = archivedEntryToFixture(m, s.club || null);
+      byKey.set(fixtureKey(fx), fx);
+    }
+  }
+  for (const f of snapshot?.fixtures || []) {
+    if (!f?.date) continue;
+    byKey.set(fixtureKey(f), { ...f, _club: snapshot?.club?.name || null });
   }
   return [...byKey.values()].sort((a, b) => String(a.date).localeCompare(String(b.date)));
 }
@@ -466,8 +495,9 @@ function evaluateChallengeProgress(ch, state, snapshot) {
     }
   }
 
-  // Retos anuales
-  const seasonFixtures = Array.isArray(snapshot?.fixtures) ? snapshot.fixtures : [];
+  // Retos anuales (agrega todos los clubes jugados en la misma temporada para no perder progreso tras un traspaso)
+  const seasonFixtures = collectSeasonClubFixtures(state, snapshot, ch.period || snapshot?.season);
+  const playedWithMe = seasonFixtures.filter((f) => f.played && f.me);
   const statsTotal = snapshot?.stats?.total || {};
 
   if (ch.kind === 'season_league_pos') {
@@ -492,8 +522,12 @@ function evaluateChallengeProgress(ch, state, snapshot) {
   }
 
   if (ch.kind === 'season_ga') {
-    const g = Number(statsTotal.goals) || 0;
-    const a = Number(statsTotal.assists) || 0;
+    const g = playedWithMe.length
+      ? playedWithMe.reduce((s, f) => s + (Number(f.me.goals) || 0), 0)
+      : (Number(statsTotal.goals) || 0);
+    const a = playedWithMe.length
+      ? playedWithMe.reduce((s, f) => s + (Number(f.me.assists) || 0), 0)
+      : (Number(statsTotal.assists) || 0);
     ch.current = g + a;
     ch.progressPct = Math.min(100, Math.round((ch.current / Math.max(1, ch.target)) * 100));
     return { met: ch.current >= ch.target };
@@ -501,14 +535,18 @@ function evaluateChallengeProgress(ch, state, snapshot) {
 
   if (ch.kind === 'season_rating_matches') {
     const minR = Number(ch.minRating) || 6.5;
-    ch.current = seasonFixtures.filter((f) => f.played && f.me && Number(f.me.rating) >= minR).length;
+    ch.current = playedWithMe.filter((f) => Number(f.me.rating) >= minR).length;
     ch.progressPct = Math.min(100, Math.round((ch.current / Math.max(1, ch.target)) * 100));
     return { met: ch.current >= ch.target };
   }
 
   if (ch.kind === 'season_avg_rating') {
-    ch.apps = Number(statsTotal.apps) || 0;
-    ch.current = Number(statsTotal.avgRating) || 0;
+    const apps = playedWithMe.length || (Number(statsTotal.apps) || 0);
+    const avg = playedWithMe.length
+      ? Math.round((playedWithMe.reduce((s, f) => s + (Number(f.me.rating) || 0), 0) / playedWithMe.length) * 100) / 100
+      : (Number(statsTotal.avgRating) || 0);
+    ch.apps = apps;
+    ch.current = avg;
     const appPct = Math.min(1, ch.apps / Math.max(1, ch.minApps || 18));
     const ratPct = Math.min(1, ch.current / Math.max(1, ch.target));
     ch.progressPct = Math.round(appPct * ratPct * 100);
@@ -518,12 +556,11 @@ function evaluateChallengeProgress(ch, state, snapshot) {
   if (ch.kind === 'season_key_performances') {
     const kfMap = state?.keyFixtures || {};
     let hits = 0;
-    for (const f of seasonFixtures) {
-      if (!f.played || !f.me) continue;
+    for (const f of playedWithMe) {
       const key = fixtureKey(f);
       if ((kfMap[key]?.multiplier ?? 1) <= 1) continue;
       const ga = (Number(f.me.goals) || 0) + (Number(f.me.assists) || 0);
-      if (isClubWin(f, myClub) || ga >= 1) hits++;
+      if (isClubWin(f, f._club || myClub) || ga >= 1) hits++;
     }
     ch.current = hits;
     ch.progressPct = Math.min(100, Math.round((ch.current / Math.max(1, ch.target)) * 100));

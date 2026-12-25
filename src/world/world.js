@@ -624,7 +624,7 @@ const { factCheck } = require('../ai/factcheck');
 const { buildScores } = require('./scores');
 const { worldFootball, worldStories, worldDebate, worldDebates, worldBrief, potmSummary, worldTotw } = require('./worldFootball');
 const { processMedia, savedReplaysFacts } = require('./media');
-const { archiveSeason, careerFacts } = require('./seasons');
+const { archiveSeason, reconcileSeasonLogsFromCareer, careerFacts } = require('./seasons');
 const { clubMap, detectTransfers, windowOpen } = require('./mercato');
 const { bindPromise, resolvePromises, openPromises } = require('./promises');
 const { mentionDirectory, findMentions, playerReaction, clubHandle, slugHandle } = require('./mentions');
@@ -1238,12 +1238,21 @@ function loadState(store) {
   }
   if (state.snapshot) {
     const hasAnyEmblem = Object.values(state.clubPages || {}).some((p) => p?.emblem);
-    if (!hasAnyEmblem) {
+    const activeSeason = state.snapshot?.season;
+    const hasMissingMotm = Object.entries(state.seasons || {}).some(
+      ([k, sec]) => (!activeSeason || k.startsWith(`${activeSeason}|`) || sec?.season === activeSeason)
+        && (sec?.log || []).some((m) => m && m.motm === undefined),
+    );
+    if (!hasAnyEmblem || hasMissingMotm) {
       try {
         const settings = store.getSettings?.();
         if (settings?.savePath && fs.existsSync(settings.savePath)) {
           const career = readSave(settings.savePath);
-          refreshEmblems({ state, career, settings, store });
+          if (!hasAnyEmblem) refreshEmblems({ state, career, settings, store });
+          const repaired = reconcileSeasonLogsFromCareer(state, career, state.snapshot);
+          if (repaired > 0) {
+            try { challenges.syncChallenges(state, state.snapshot, settings, { dataDir: store?.dir || null }); } catch { /* opcional */ }
+          }
           if (state.transferInterest) {
             state.transferInterest = decorateTransferInterests(state.transferInterest, state);
           }
@@ -2238,6 +2247,7 @@ async function syncLiteInner({ store, settings, log = () => {}, t }) {
   state.snapshot = snapshot;
   state.syncedSnapshot = snapshot;
   archiveSeason(state, snapshot);
+  reconcileSeasonLogsFromCareer(state, career, snapshot);
 
   const kfSync = keyFixtures.syncKeyFixtures(state, snapshot, {
     careerMatches: career.matches || [],
@@ -2478,6 +2488,7 @@ async function syncInner({ store, settings, log, t }) {
   state.snapshot = snapshot;
   const seasonsBefore = Object.values(state.seasons || {}).map((s) => ({ club: s.club, stats: { ...s.stats } }));
   const seasonNews = archiveSeason(state, snapshot);
+  reconcileSeasonLogsFromCareer(state, career, snapshot);
   noteSeasonStart(state, snapshot);
   // Bilan de saison : le championnat vient de se terminer.
   let seasonReview = null;
@@ -4834,6 +4845,7 @@ function acceptTransferInterest({ store, settings, clubRef, mode = 'auto', offer
       state.snapshot = updatedSnapshot;
       state.syncedSnapshot = updatedSnapshot;
       archiveSeason(state, updatedSnapshot);
+      reconcileSeasonLogsFromCareer(state, updatedCareer, updatedSnapshot);
       try { refreshEmblems({ state, career: updatedCareer, settings, store }); } catch { /* opcional */ }
     } catch { /* si falla la relectura, al menos guardamos el resultado del fichaje */ }
   }
@@ -4879,6 +4891,7 @@ function repairTransferSchedule({ store, settings }) {
       state.snapshot = updatedSnapshot;
       state.syncedSnapshot = updatedSnapshot;
       archiveSeason(state, updatedSnapshot);
+      reconcileSeasonLogsFromCareer(state, updatedCareer, updatedSnapshot);
       keyFixtures.syncKeyFixtures(state, updatedSnapshot, {
         careerMatches: updatedCareer.matches || [],
         dataDir: store?.dir || null,

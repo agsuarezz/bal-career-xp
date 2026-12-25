@@ -11,7 +11,7 @@ const LIBELLES = { apps: 'match', goals: 'but', assists: 'passe décisive' };
 
 const seasonKey = (s) => `${s.season}|${s.club.ref}`;
 
-function summarize(s) {
+function summarize(s, previous = null) {
   const row = s.table.find((r) => r.mine) || null;
   return {
     season: s.season,
@@ -28,15 +28,71 @@ function summarize(s) {
     complete: Boolean(s.leagueComplete),
     // Ses matchs de la saison avec ce club : après un transfert, la sauvegarde ne les a plus, Scoreline si (courbe de
     // forme, minutes, liste des matchs de toute la saison).
-    log: matchLog(s),
+    log: matchLog(s, previous?.log),
   };
 }
 
-function matchLog(s) {
-  return (s.fixtures || []).filter((f) => f.played && f.me).map((f) => ({
-    date: f.date, competition: f.competition, home: f.home, away: f.away, score: f.score,
-    minutes: f.me.minutes, starter: f.me.starter, rating: f.me.rating, goals: f.me.goals, assists: f.me.assists,
-  }));
+function matchLog(s, prevLog = null) {
+  const meName = s?.player?.name || '';
+  const prevByKey = new Map();
+  for (const m of prevLog || []) {
+    if (m?.date) prevByKey.set(`${m.date}|${m.home}|${m.away}`, m);
+  }
+  return (s.fixtures || []).filter((f) => f.played && f.me).map((f) => {
+    const prev = prevByKey.get(`${f.date}|${f.home}|${f.away}`);
+    const motm = f.motm
+      ? Boolean(meName && f.motm.name === meName)
+      : Boolean(prev?.motm);
+    return {
+      date: f.date, competition: f.competition, home: f.home, away: f.away, score: f.score,
+      minutes: f.me.minutes, starter: f.me.starter, rating: f.me.rating, goals: f.me.goals, assists: f.me.assists,
+      motm,
+    };
+  });
+}
+
+/**
+ * Backfill missing MOTM flags in archived current-season club logs from the
+ * full save MATCH_TABLE so mid-season club transfers retain all earned MOTM XP.
+ */
+function reconcileSeasonLogsFromCareer(state, career, snapshot) {
+  if (!state?.seasons || !career?.matches?.length) return 0;
+  const playerId = career?.player?.id ?? snapshot?.player?.id;
+  if (playerId == null) return 0;
+
+  const motmByKey = new Map();
+  for (const m of career.matches) {
+    if (!m?.played) continue;
+    const all = [...(m.homeLineup || []), ...(m.awayLineup || [])];
+    if (!all.some((e) => e.playerId === playerId)) continue;
+    let best = null;
+    for (const e of all) {
+      if (
+        !best
+        || e.ratingRaw > best.ratingRaw
+        || (e.ratingRaw === best.ratingRaw && (e.goals > best.goals || (e.goals === best.goals && e.assists > best.assists)))
+      ) {
+        best = e;
+      }
+    }
+    motmByKey.set(`${m.date}|${m.home?.name || ''}|${m.away?.name || ''}`, best?.playerId === playerId);
+  }
+
+  let updated = 0;
+  const activeSeason = snapshot?.season;
+  for (const [key, season] of Object.entries(state.seasons)) {
+    if (activeSeason && !key.startsWith(`${activeSeason}|`) && season?.season !== activeSeason) continue;
+    for (const entry of season?.log || []) {
+      if (!entry?.date) continue;
+      const isMotm = motmByKey.get(`${entry.date}|${entry.home || ''}|${entry.away || ''}`);
+      if (isMotm === undefined) continue;
+      if (entry.motm === undefined || (!entry.motm && isMotm)) {
+        entry.motm = Boolean(isMotm);
+        updated++;
+      }
+    }
+  }
+  return updated;
 }
 
 function totals(seasons) {
@@ -64,7 +120,7 @@ function archiveSeason(state, snapshot) {
   const previous = state.seasons[seasonKey(snapshot)];
   // Une saison remplacée par la suivante dans la sauvegarde est close.
   for (const s of Object.values(state.seasons)) if (s.season !== snapshot.season) s.complete = true;
-  const current = summarize(snapshot);
+  const current = summarize(snapshot, previous);
   state.seasons[seasonKey(snapshot)] = current;
   const after = totals(Object.values(state.seasons));
 
@@ -153,4 +209,4 @@ function careerFacts(state) {
   };
 }
 
-module.exports = { archiveSeason, careerFacts, resolveCareerRecords, resolveHistory, totals, trackedFromStart, matchLog };
+module.exports = { archiveSeason, reconcileSeasonLogsFromCareer, careerFacts, resolveCareerRecords, resolveHistory, totals, trackedFromStart, matchLog };
