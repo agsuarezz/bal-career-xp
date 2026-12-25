@@ -40,22 +40,30 @@ function tacticsAt(d, clubRef) {
 // les tireurs et le capitaine qui l'utilisaient passent au premier joueur de champ de l'ordre, et les places suivantes
 // descendent d'un cran. Le jeu refait ces listes les jours suivants ; sans ça, elles visaient le mauvais joueur.
 function remapTactics(d, rec, removed) {
+  if (!Number.isInteger(removed) || removed < 0) return;
   const order = [...d.subarray(rec + LINEUP, rec + LINEUP + MAX)];
   const end = order.indexOf(0xFF);
-  const kept = (end < 0 ? order : order.slice(0, end)).filter((b) => b !== removed).map((b) => (b > removed ? b - 1 : b));
+  const kept = (end < 0 ? order : order.slice(0, end))
+    .filter((b) => b !== removed && b < MAX)
+    .map((b) => (b > removed ? b - 1 : b));
   for (let i = 0; i < MAX; i++) d[rec + LINEUP + i] = i < kept.length ? kept[i] : 0xFF;
-  const fallback = kept.length > 1 ? kept[1] : kept.length ? kept[0] : 0;   // [0] est d'habitude le gardien
+  const fallback = kept.length > 1 ? kept[1] : kept.length ? kept[0] : 0xFF;   // [0] est d'habitude le gardien
   for (const at of [0, 1, 2, 3, 4, 5].map((i) => SET_PIECES + i).concat(CAPTAIN)) {
     const v = d[rec + at];
     if (v === 0xFF) continue;
-    d[rec + at] = v === removed ? fallback : v > removed ? v - 1 : v;
+    const mapped = v === removed ? fallback : v > removed ? v - 1 : v;
+    d[rec + at] = mapped < kept.length ? mapped : fallback;
   }
 }
 // Le nouveau venu entre à la fin de l'ordre des joueurs de son nouveau club.
 function appendToLineup(d, rec, newSlot) {
+  if (!Number.isInteger(newSlot) || newSlot < 0 || newSlot >= MAX) return;
   const order = d.subarray(rec + LINEUP, rec + LINEUP + MAX);
   const end = order.indexOf(0xFF);
-  if (end >= 0) d[rec + LINEUP + end] = newSlot;
+  if (end < 0) return;
+  if (!order.subarray(0, end).includes(newSlot)) {
+    d[rec + LINEUP + end] = newSlot;
+  }
 }
 // Messages : 128 lignes de 0x50 octets rangées par date, au même endroit dans les sauvegardes vues (0xBE8B84) mais
 // cherchées par la forme d'une ligne vide. Ligne : type u32, date (u16 année, u8 mois, u8 jour), drapeau « non lu » à
@@ -141,15 +149,23 @@ function messagesAt(d) {
 
 // Ajoute un message non lu à sa date (après ceux du même jour). Renvoie false si la liste est introuvable ou pleine.
 function addMessage(d, { type, date, clubRef, slot, playerId }) {
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
   const start = messagesAt(d);
   if (start < 0) return false;
+  const [y, m, day] = date.split('-').map(Number);
   const rows = [];
   for (let r = 0; r < MESSAGES; r++) {
     const o = start + r * MESSAGE;
     if (d.readUInt32LE(o) !== 0xFF) rows.push(Buffer.from(d.subarray(o, o + MESSAGE)));
   }
+  const alreadyExists = rows.some((b) => (
+    b.readUInt32LE(0) === type
+    && b.readUInt16LE(4) === y && b[6] === m && b[7] === day
+    && b.readUInt32LE(0x18) === clubRef
+    && b.readUInt32LE(0x28) === playerId
+  ));
+  if (alreadyExists) return true;
   if (rows.length >= MESSAGES) return false;
-  const [y, m, day] = date.split('-').map(Number);
   const key = (b) => b.readUInt16LE(4) * 10000 + b[6] * 100 + b[7];
   const msg = Buffer.from(EMPTY_MESSAGE);
   msg.writeUInt32LE(type, 0);

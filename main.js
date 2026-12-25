@@ -507,11 +507,14 @@ app.whenReady().then(() => {
   handle('lifeHub:dilemma', ({ dilemmaId, choiceId }) => world.answerLifeDilemma({ store, dilemmaId, choiceId }));
   handle('lifeHub:setMedia', (payload) => world.setLifeMedia({ store, payload }));
   handle('lifeHub:applySaveEffects', () => {
-    const r = world.applyLifeSaveEffects({ store, settings: store.getSettings() });
+    const r = world.applyLifeSaveEffects({ store, settings: store.getSettings(), force: true });
     logActivity(`effets Ma vie écrits dans la sauvegarde : ${r.result.changes.join(', ')}`);
     return r;
   });
   handle('lifeHub:dismissSaveEffects', () => world.dismissLifeSaveEffects({ store }));
+  handle('kf:get', () => world.getKeyFixturesAndChallenges({ store }));
+  handle('kf:toggle', ({ matchKey, forceKey, reason } = {}) => world.toggleKeyFixtureManual({ store }, { matchKey, forceKey, reason }));
+  handle('kf:saveConfig', (config = {}) => world.saveCompetitionConfig({ store }, config));
   handle('xp:summary', () => world.getXpProgression({ store }));
   handle('xp:queue', ({ key } = {}) => world.xpQueue({ store, key }));
   handle('xp:unqueue', ({ key } = {}) => world.xpUnqueue({ store, key }));
@@ -551,6 +554,20 @@ app.whenReady().then(() => {
     logActivity(`oferta aceptada en la partida : ${r.result?.toClub || r.result?.club || r.result?.to || clubRef} (${(r.result?.changes || []).join(', ')})`);
     return r;
   });
+  handle('transfer:repairSchedule', () => {
+    const r = world.repairTransferSchedule({ store, settings: store.getSettings() });
+    refreshWatchedSnap();
+    logActivity(`calendario reparado en la partida : ${r.result?.clubName || r.result?.clubRef || '?'} (${(r.result?.changes || []).join(', ')})`);
+    return r;
+  });
+  handle('agentes:get', () => world.getMercadoAgentes({ store, settings: store.getSettings() }));
+  handle('agentes:config', (payload = {}) => world.saveMercadoAgentesConfig({ store, settings: store.getSettings() }, payload));
+  handle('agentes:sign', (arg = {}) => world.signMercadoAgent({ store, settings: store.getSettings() }, typeof arg === 'string' ? { agentId: arg } : arg));
+  handle('agentes:shortlist', () => world.refreshMercadoShortlist({ store, settings: store.getSettings() }));
+  handle('agentes:validateOffer', (payload = {}) => world.validateMercadoFl27Offer({ store, settings: store.getSettings() }, payload));
+  handle('agentes:applyDecision', (payload = {}) => world.applyMercadoOfferDecision({ store, settings: store.getSettings() }, payload));
+  handle('agentes:saveClubLevels', (payload = {}) => world.saveMercadoClubLevels({ store, settings: store.getSettings() }, payload));
+  handle('agentes:renew', () => world.renewMercadoAgent({ store, settings: store.getSettings() }));
   handle('calendar:agenda', ({ month } = {}) => world.getCalendarAgenda({ store, month }));
   handle('calendar:advance', async ({ mode, targetDate } = {}) => {
     const res = world.calendarAdvance({ store, mode, targetDate });

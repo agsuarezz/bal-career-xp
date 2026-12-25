@@ -31,6 +31,21 @@ function setBio(state, text, kind = null) {
   return state;
 }
 
+function mercadoPantheonMilestones(state) {
+  const hist = Array.isArray(state?.mercadoAgentes?.history) ? state.mercadoAgentes.history : [];
+  return hist
+    .filter((h) => h && (h.type === 'offer_validated' || h.status === 'validated_accepted'))
+    .map((h) => ({
+      id: h.id,
+      date: h.date || '',
+      season: h.season || '',
+      title: h.title || `Fichaje validado: ${h.clubName || ''}`.trim(),
+      club: h.clubName || null,
+      agent: h.agentName || null,
+      xpDelta: Number(h.xpDelta) || 0,
+    }));
+}
+
 // Événements de cette synchro qui méritent un chapitre. before : les saisons archivées avant cette synchro.
 // Liste vide : l'édition n'écrit pas de chapitre.
 function pantheonEvents({ state, before, snapshot, changes, seasonNews = {}, seasonReview = null }) {
@@ -48,6 +63,12 @@ function pantheonEvents({ state, before, snapshot, changes, seasonNews = {}, sea
   if (changes.callUp?.first) events.push({ kind: 'first_call_up', team: changes.callUp.team });
   for (const t of seasonNews.trophies || []) events.push({ kind: 'trophy', competition: t.competition });
   for (const m of seasonNews.milestones || []) events.push({ kind: 'milestone', milestone: m });
+  const seenAgentIds = new Set(state?.pantheon?.recordedAgentMilestones || []);
+  for (const am of mercadoPantheonMilestones(state)) {
+    if (!seenAgentIds.has(am.id)) {
+      events.push({ kind: 'agent_milestone', id: am.id, club: am.club, agent: am.agent, title: am.title });
+    }
+  }
   if (seasonReview) events.push({ kind: 'season_end', season: snapshot.season, club });
   // Ses origines ouvrent la page. Sur une page déjà commencée, la biographie attend une édition sans autre événement,
   // pour avoir son propre chapitre.
@@ -69,10 +90,14 @@ function addChapter(state, chapter, { gameDate, events, id }) {
     state.pantheon.chapters = [entry, ...state.pantheon.chapters.filter((c) => !c.bio)].slice(0, MAX_CHAPTERS);
     if (state.bio) state.bio.chapter = true;
   } else state.pantheon.chapters = [...state.pantheon.chapters, entry].slice(-MAX_CHAPTERS);
+  const agentIds = events.filter((e) => e.kind === 'agent_milestone' && e.id).map((e) => e.id);
+  if (agentIds.length) {
+    state.pantheon.recordedAgentMilestones = [...new Set([...(state.pantheon.recordedAgentMilestones || []), ...agentIds])].slice(-80);
+  }
   return entry;
 }
 
 // Titres des chapitres déjà écrits, pour que l'édition continue l'histoire sans se répéter.
 const chapterTitles = (state) => (state.pantheon?.chapters || []).slice(-10).map((c) => ({ date: c.gameDate, title: c.title }));
 
-module.exports = { setBio, pantheonEvents, addChapter, chapterTitles, clubTotals };
+module.exports = { setBio, pantheonEvents, addChapter, chapterTitles, clubTotals, mercadoPantheonMilestones };

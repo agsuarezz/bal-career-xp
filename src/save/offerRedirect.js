@@ -41,9 +41,14 @@ function redirectInData(source, { playerId, clubRef, offerId, toRef }) {
   const offer = (k) => m + 0x10 + k * OFFER_SIZE;
   const nego = (k) => m + NEGO_FROM + k * NEGO_SIZE;
   const interest = (k) => m + INTEREST_FROM + k * INTEREST_SIZE;
-  const mineOffer = (o) => d.readUInt16LE(o) !== FREE16 && d.readUInt32LE(o + 0x20) === playerId;
+  const mineOffer = (o) => o + OFFER_SIZE <= d.length && d.readUInt16LE(o) !== FREE16 && d.readUInt32LE(o + 0x20) === playerId;
   const offers = Array.from({ length: OFFER_MAX }, (_, k) => offer(k)).filter(mineOffer);
-  const negos = Array.from({ length: NEGO_MAX }, (_, k) => nego(k)).filter((o) => d.readUInt32LE(o + 8) !== FREE32 && d.readUInt32LE(o + 0x28) === playerId);
+  const negos = Array.from({ length: NEGO_MAX }, (_, k) => nego(k)).filter((o) => (
+    o + NEGO_SIZE <= d.length
+    && d.readUInt16LE(o + 4) !== FREE16
+    && d.readUInt32LE(o + 8) !== FREE32
+    && d.readUInt32LE(o + 0x28) === playerId
+  ));
 
   const o = offers.find((x) => d.readUInt16LE(x) === offerId);
   if (!o) throw new Error('Cette offre n’est plus dans la sauvegarde.');
@@ -51,7 +56,10 @@ function redirectInData(source, { playerId, clubRef, offerId, toRef }) {
   const fromRef = d.readUInt32LE(o + 4);
   if (fromRef === clubRef) throw new Error('C’est une prolongation de ton club : elle ne peut pas être réorientée.');
   if (toRef === clubRef || toRef === fromRef) throw new Error('Choisis un autre club que le tien ou celui de l’offre.');
-  if (offers.some((x) => d.readUInt32LE(x + 4) === toRef)) throw new Error('Ce club a déjà une offre pour toi dans la sauvegarde : le jeu confondrait les deux. Choisis-en un autre.');
+  // Sólo chocan ofertas activas (pendiente=1 o planificada=3), no ofertas ya cerradas/expiradas (2).
+  if (offers.some((x) => x !== o && (d[x + 8] === 1 || d[x + 8] === 3) && d.readUInt32LE(x + 4) === toRef)) {
+    throw new Error('Ce club a déjà une offre pour toi dans la sauvegarde : le jeu confondrait les deux. Choisis-en un autre.');
+  }
   if (negos.some((x) => d.readUInt32LE(x + 8) === toRef)) throw new Error('Ce club a déjà une négociation pour toi : choisis-en un autre.');
   const n = negos.find((x) => d.readUInt32LE(x + 8) === fromRef);
   if (!n) throw new Error('La négociation de cette offre est introuvable : elle a sans doute expiré.');
@@ -60,10 +68,13 @@ function redirectInData(source, { playerId, clubRef, offerId, toRef }) {
   let received = null, dossier = false;
   for (let b = 0; b < DEADLINE_BLOCKS; b++) {
     const blk = m + DEADLINES + b * DEADLINE_BLOCK;
-    if (d[blk] !== 0 || d[blk + 2] !== 0xFF) break;
+    if (blk + DEADLINE_BLOCK > d.length || d[blk] !== 0 || d[blk + 2] !== 0xFF || d[blk + 3] !== 0xFF) break;
     for (let k = 0; k < 8; k++) {
       const r = blk + 4 + k * 12;
-      if (d.readUInt16LE(r) === offerId && d[r + 2] === 1) { received = d.subarray(r + 4, r + 8); dossier = d[blk + 1] !== 0xFF; }
+      if (d.readUInt16LE(r) === offerId && d[r + 2] === 1) {
+        received = Buffer.from(d.subarray(r + 4, r + 8));
+        dossier = d[blk + 1] !== 0xFF;
+      }
     }
   }
   if (!dossier) throw new Error('Cette offre n’a pas de dossier dans le jeu (offre créée à la main) : réorientée, elle n’aboutirait pas.');
@@ -72,7 +83,8 @@ function redirectInData(source, { playerId, clubRef, offerId, toRef }) {
   d.writeUInt32LE(toRef, o + 4); changes.push('offre');
   d.writeUInt32LE(toRef, n + 8); changes.push('négociation');
   // fiche « club intéressé » : changée, ou échangée si le club d'arrivée suivait déjà le joueur
-  const ints = Array.from({ length: INTEREST_MAX }, (_, k) => interest(k)).filter((x) => d.readUInt32LE(x + 4) === playerId);
+  const ints = Array.from({ length: INTEREST_MAX }, (_, k) => interest(k))
+    .filter((x) => x + INTEREST_SIZE <= d.length && d.readUInt32LE(x + 4) === playerId);
   const iFrom = ints.find((x) => d.readUInt32LE(x + 8) === fromRef);
   const iTo = ints.find((x) => d.readUInt32LE(x + 8) === toRef);
   if (iFrom) {
@@ -81,18 +93,23 @@ function redirectInData(source, { playerId, clubRef, offerId, toRef }) {
     changes.push(iTo ? 'clubs intéressés (échangés)' : 'club intéressé');
   }
   // message « Offre reçue » : celui du jour de l'offre, sinon le plus récent de ce club
-  const count = d.readUInt32LE(MESSAGE_COUNT);
-  const msgs = [];
-  for (let k = 0; k < count - 1 && k < 400; k++) {
-    const x = MESSAGE_LOG + k * MESSAGE_SIZE;
-    if (d.readUInt32LE(x + 8) === MESSAGE_OFFER && d.readUInt32LE(x + 0x20) === fromRef) msgs.push(x);
+  if (d.length >= MESSAGE_COUNT + 4) {
+    const count = d.readUInt32LE(MESSAGE_COUNT);
+    const msgs = [];
+    for (let k = 0; k + 1 < count && k < 400; k++) {
+      const x = MESSAGE_LOG + k * MESSAGE_SIZE;
+      if (x + MESSAGE_SIZE > d.length) break;
+      if (d.readUInt32LE(x + 8) === MESSAGE_OFFER && d.readUInt32LE(x + 0x20) === fromRef) msgs.push(x);
+    }
+    const msg = msgs.find((x) => received && d.subarray(x + 0xC, x + 0x10).equals(received)) || msgs.at(-1);
+    if (msg) { d.writeUInt32LE(toRef, msg + 0x20); changes.push('message'); }
   }
-  const msg = msgs.find((x) => received && d.subarray(x + 0xC, x + 0x10).equals(received)) || msgs.at(-1);
-  if (msg) { d.writeUInt32LE(toRef, msg + 0x20); changes.push('message'); }
-  for (let k = 0; k < 32; k++) {
-    const x = ACTIVE_LIST + 4 * k, v = d.readUInt32LE(x);
-    if (v === FREE32) break;
-    if (v === fromRef) { d.writeUInt32LE(toRef, x); changes.push('liste des offres en cours'); break; }
+  if (d.length >= ACTIVE_LIST + 4 * 32) {
+    for (let k = 0; k < 32; k++) {
+      const x = ACTIVE_LIST + 4 * k, v = d.readUInt32LE(x);
+      if (v === FREE32) break;
+      if (v === fromRef) { d.writeUInt32LE(toRef, x); changes.push('liste des offres en cours'); break; }
+    }
   }
   return { data: d, fromRef, changes };
 }

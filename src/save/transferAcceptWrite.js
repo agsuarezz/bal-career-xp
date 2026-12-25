@@ -44,6 +44,8 @@ const BAL_IDLE_ROUND = 55;          // 0x37
 const PREV_CLUB_REL = 0x34;         // club anterior (u32LE)
 const HOME_CLUB_REL = 0x38;         // club base BAL del jugador (u32LE)
 const JOINED_DATE_REL = 0x3C;       // fecha de llegada [u16 year][u8 month][u8 day]
+const ACTIVE_CLUB_BACKUP_OFFSET = 0x10BFE00; // espejo verificado en BL00000000 vs premiere-copie (clubRef activo)
+const DAYS_IN_MONTH_365 = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const ROSTER_COUNT_OFFSET = 0x476;  // número de jugadores en la ficha del club (u8)
 const MESSAGE_STRIDE = 0x50;
 const MESSAGES_MAX = 128;
@@ -62,16 +64,39 @@ function parseIsoDate(iso) {
   return { year, month, day };
 }
 
+// FL27 usa un calendario fijo de 365 días (febrero siempre de 28 días, incluso en años bisiestos como 2028).
 function dayOfYearFromDate(year, month, day) {
-  const dt = Date.UTC(year, month - 1, day);
-  const jan1 = Date.UTC(year, 0, 1);
-  return Math.max(0, Math.min(BAL_SCHEDULE_DAYS - 1, Math.round((dt - jan1) / 86400000)));
+  let dy = 0;
+  for (let m = 1; m < month; m++) dy += DAYS_IN_MONTH_365[m - 1] || 0;
+  const maxDay = DAYS_IN_MONTH_365[month - 1] || 31;
+  dy += Math.max(1, Math.min(maxDay, Number(day) || 1)) - 1;
+  return Math.max(0, Math.min(BAL_SCHEDULE_DAYS - 1, dy));
 }
 
-function isoFromUtc(ms) {
-  const dt = new Date(ms);
-  const p = (n) => String(n).padStart(2, '0');
-  return `${dt.getUTCFullYear()}-${p(dt.getUTCMonth() + 1)}-${p(dt.getUTCDate())}`;
+function isNationalTeamRef(ref) {
+  if (!ref || ref === 0xFFFFFFFF) return false;
+  const id = ref >>> 14;
+  return id > 0 && (id < 100 || (id >= 1000 && id < 1195));
+}
+
+function step365Dates(startParsed, endParsed) {
+  const out = [];
+  let y = startParsed.year;
+  let m = startParsed.month;
+  let d = Math.min(startParsed.day, DAYS_IN_MONTH_365[m - 1] || 31);
+  const endNum = endParsed.year * 10000 + endParsed.month * 100 + Math.min(endParsed.day, DAYS_IN_MONTH_365[endParsed.month - 1] || 31);
+  for (let guard = 0; guard < 400; guard++) {
+    const curNum = y * 10000 + m * 100 + d;
+    if (curNum > endNum) break;
+    out.push({ year: y, month: m, day: d, dy: dayOfYearFromDate(y, m, d) });
+    d++;
+    if (d > (DAYS_IN_MONTH_365[m - 1] || 31)) {
+      d = 1;
+      m++;
+      if (m > 12) { m = 1; y++; }
+    }
+  }
+  return out;
 }
 
 function isLineupPlayed(d, off) {
@@ -105,38 +130,79 @@ function primaryLeagueIdInData(d, clubRef) {
 }
 
 // Updates the human-controlled team flag (+0x46D), BAL user-club/league slots (0xB628C8, 0xAFBB58,
-// 0xCAEE24/28), and rebuilds the remaining season in the 365-day personal schedule (0xACC614/0xACC620).
-function syncBalScheduleAndClubSlot(d, { fromRef, toRef, gameDate = null }) {
+// 0xCAEE24/28), and rebuilds the remaining season in the 365-day personal schedule (0xACC614/0xACC620),
+// preserving National Team matches (PLAYER_CLUB + 4).
+function syncBalScheduleAndClubSlot(d, { fromRef, toRef, gameDate = null, playerId = null, repairMode = false }) {
   const changes = [];
-  const fromTeamOff = teamOffset(d, fromRef);
+  const pid = playerId != null ? playerId : (d.length >= PLAYER_REC + 4 ? d.readUInt32LE(PLAYER_REC) : null);
+  const ntRefRaw = d.length >= PLAYER_CLUB + 8 ? d.readUInt32LE(PLAYER_CLUB + 4) : 0xFFFFFFFF;
+  const ntOff = isNationalTeamRef(ntRefRaw) ? teamOffset(d, ntRefRaw) : -1;
+  const ntRoster = ntOff >= 0 ? rosterAt(d, ntOff) : [];
+  const ntActive = ntOff >= 0 && (
+    (pid != null && ntRoster.some((p) => p.id === pid))
+    || d[ntOff + TEAM_USER_CTRL_OFFSET] === 0x00
+  );
+  const ntRef = ntActive ? ntRefRaw : null;
+
+  // Normaliza el flag de control humano (+0x46D): 0x00 para el club actual (+ selección activa), 0xFF para el resto de clubes.
   const toTeamOff = teamOffset(d, toRef);
   let transferredHumanFlag = false;
-  if (fromTeamOff >= 0 && toTeamOff >= 0
-    && d[fromTeamOff + TEAM_USER_CTRL_OFFSET] === 0x00
-    && d[toTeamOff + TEAM_USER_CTRL_OFFSET] === 0xFF) {
-    d[fromTeamOff + TEAM_USER_CTRL_OFFSET] = 0xFF;
+  const maxSlots = Math.floor((0x133A38 - 8) / 0x690);
+  for (let k = 0; k < maxSlots; k++) {
+    const o = 0x690 * k;
+    if (o + TEAM_USER_CTRL_OFFSET >= d.length) break;
+    const ref = d.readUInt32LE(o + 0x50);
+    if (!ref || (ref & 0x3FFF) !== k || !(ref >>> 14)) continue;
+    if (ref === toRef || (ntRef != null && ref === ntRef)) continue;
+    if (isNationalTeamRef(ref)) continue;
+    if (d[o + TEAM_USER_CTRL_OFFSET] !== 0xFF) {
+      d[o + TEAM_USER_CTRL_OFFSET] = 0xFF;
+      transferredHumanFlag = true;
+    }
+  }
+  if (toTeamOff >= 0 && d[toTeamOff + TEAM_USER_CTRL_OFFSET] !== 0x00) {
     d[toTeamOff + TEAM_USER_CTRL_OFFSET] = 0x00;
     transferredHumanFlag = true;
-    changes.push('control humano de equipo (+0x46D)');
   }
+  if (ntOff >= 0 && ntRef != null && d[ntOff + TEAM_USER_CTRL_OFFSET] !== 0x00) {
+    d[ntOff + TEAM_USER_CTRL_OFFSET] = 0x00;
+    transferredHumanFlag = true;
+  }
+  if (transferredHumanFlag) changes.push('control humano de equipo (+0x46D)');
 
-  if (d.length >= USER_CLUB_SLOT + 4 && d.readUInt32LE(USER_CLUB_SLOT) === fromRef) {
-    d.writeUInt32LE(toRef, USER_CLUB_SLOT);
-    changes.push('club activo del modo BAL');
+  if (d.length >= USER_CLUB_SLOT + 4) {
+    const curSlot = d.readUInt32LE(USER_CLUB_SLOT);
+    if (curSlot !== toRef && (curSlot === fromRef || repairMode || teamOffset(d, curSlot) >= 0)) {
+      d.writeUInt32LE(toRef, USER_CLUB_SLOT);
+      changes.push('club activo del modo BAL');
+    }
   }
 
   const fromLeagueId = primaryLeagueIdInData(d, fromRef);
   const toLeagueId = primaryLeagueIdInData(d, toRef);
-  if (toLeagueId != null && d.length >= ACTIVE_CLUB_OFFSET + 4
-    && d.readUInt32LE(ACTIVE_CLUB_OFFSET) === fromRef) {
-    d.writeUInt32LE(toLeagueId, ACTIVE_COMP_OFFSET);
-    d.writeUInt32LE(toRef, ACTIVE_CLUB_OFFSET);
-    changes.push('competición y club activos BAL');
+  if (toLeagueId != null && d.length >= ACTIVE_CLUB_OFFSET + 4) {
+    const curActClub = d.readUInt32LE(ACTIVE_CLUB_OFFSET);
+    const curActComp = d.readUInt32LE(ACTIVE_COMP_OFFSET);
+    if ((curActClub !== toRef || curActComp !== toLeagueId)
+      && (curActClub === fromRef || repairMode || teamOffset(d, curActClub) >= 0)) {
+      d.writeUInt32LE(toLeagueId, ACTIVE_COMP_OFFSET);
+      d.writeUInt32LE(toRef, ACTIVE_CLUB_OFFSET);
+      changes.push('competición y club activos BAL');
+    }
   }
-  if (fromLeagueId != null && toLeagueId != null && d.length >= BAL_LEAGUE_OFFSET + 4
-    && d.readUInt32LE(BAL_LEAGUE_OFFSET) === fromLeagueId) {
-    d.writeUInt32LE(toLeagueId, BAL_LEAGUE_OFFSET);
-    changes.push('liga activa BAL');
+  if (toLeagueId != null && d.length >= BAL_LEAGUE_OFFSET + 4) {
+    const curBalLeague = d.readUInt32LE(BAL_LEAGUE_OFFSET);
+    if (curBalLeague !== toLeagueId
+      && (curBalLeague === fromLeagueId || repairMode || (curBalLeague > 0 && curBalLeague < 0x1000))) {
+      d.writeUInt32LE(toLeagueId, BAL_LEAGUE_OFFSET);
+      changes.push('liga activa BAL');
+    }
+  }
+  if (d.length >= ACTIVE_CLUB_BACKUP_OFFSET + 4) {
+    const curBackupClub = d.readUInt32LE(ACTIVE_CLUB_BACKUP_OFFSET);
+    if (curBackupClub !== toRef && (curBackupClub === fromRef || (repairMode && teamOffset(d, curBackupClub) >= 0))) {
+      d.writeUInt32LE(toRef, ACTIVE_CLUB_BACKUP_OFFSET);
+    }
   }
 
   if (d.length < BAL_SCHEDULE_START + BAL_SCHEDULE_DAYS * BAL_SCHEDULE_STRIDE) {
@@ -149,42 +215,58 @@ function syncBalScheduleAndClubSlot(d, { fromRef, toRef, gameDate = null }) {
   const hdrYear = d.readUInt16LE(BAL_SCHEDULE_HDR + 8);
   const hdrMonth = d[BAL_SCHEDULE_HDR + 10];
   const hdrDay = d[BAL_SCHEDULE_HDR + 11];
-  const parsed = parseIsoDate(gameDate)
-    || (hdrYear >= 2000 && hdrYear <= 2100 && hdrMonth >= 1 && hdrMonth <= 12 && hdrDay >= 1 && hdrDay <= 31
-      ? { year: hdrYear, month: hdrMonth, day: hdrDay }
-      : null);
-  if (!parsed) return { changes, scheduledMatches: 0, scheduleUpdated: false };
+  const hdrValid = hdrYear >= 2000 && hdrYear <= 2100 && hdrMonth >= 1 && hdrMonth <= 12 && hdrDay >= 1 && hdrDay <= 31;
+  const parsed = parseIsoDate(gameDate) || (hdrValid ? { year: hdrYear, month: hdrMonth, day: hdrDay } : null);
+  if (!parsed) return { changes, scheduledMatches: 0, scheduleUpdated: false, transferredHumanFlag };
 
-  const hdrDayOfYear = dayOfYearFromDate(hdrYear, hdrMonth, hdrDay);
-  if (d.readUInt16LE(BAL_SCHEDULE_HDR) !== hdrDayOfYear && d.readUInt16LE(BAL_SCHEDULE_HDR + 2) !== hdrYear) {
-    return { changes, scheduledMatches: 0, scheduleUpdated: false };
+  if (hdrValid) {
+    const hdrDayOfYear = dayOfYearFromDate(hdrYear, hdrMonth, hdrDay);
+    if (d.readUInt16LE(BAL_SCHEDULE_HDR) !== hdrDayOfYear && d.readUInt16LE(BAL_SCHEDULE_HDR + 2) !== hdrYear) {
+      return { changes, scheduledMatches: 0, scheduleUpdated: false, transferredHumanFlag };
+    }
   }
 
-  const startMs = Date.UTC(parsed.year, parsed.month - 1, parsed.day);
-  const startIso = isoFromUtc(startMs);
+  const p2 = (n) => String(n).padStart(2, '0');
+  const startDay = Math.min(parsed.day, DAYS_IN_MONTH_365[parsed.month - 1] || 31);
+  const startIso = `${parsed.year}-${p2(parsed.month)}-${p2(startDay)}`;
   const seasonEndYear = parsed.month >= 7 ? parsed.year + 1 : parsed.year;
-  const endMs = Date.UTC(seasonEndYear, 5, 30); // June 30
-  const endIso = isoFromUtc(endMs);
+  const endParsed = { year: seasonEndYear, month: 6, day: 30 };
+  const endIso = `${seasonEndYear}-06-30`;
 
-  // Update Jan 1 club marker if it still points to the previous club.
-  if (d.readUInt32LE(BAL_SCHEDULE_START) === 0 && d.readUInt32LE(BAL_SCHEDULE_START + 4) === fromRef) {
-    d.writeUInt32LE(toRef, BAL_SCHEDULE_START + 4);
+  // Actualiza el marcador del 1 de enero (dy=0) si existe como día de descanso/club.
+  if (d.readUInt32LE(BAL_SCHEDULE_START) === 0) {
+    const jan1Club = d.readUInt32LE(BAL_SCHEDULE_START + 4);
+    if (jan1Club === fromRef || repairMode || teamOffset(d, jan1Club) >= 0) {
+      d.writeUInt32LE(toRef, BAL_SCHEDULE_START + 4);
+    }
   }
 
-  // Clear future slots in the remaining season range.
+  // Limpia los días futuros dentro de la temporada manteniendo intacto el marcador del 1 de enero (dy=0) y placeholders de torneo.
   const touchedDays = new Set();
-  for (let ms = startMs; ms <= endMs; ms += 86400000) {
-    const dt = new Date(ms);
-    const dy = dayOfYearFromDate(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+  for (const step of step365Dates({ year: parsed.year, month: parsed.month, day: startDay }, endParsed)) {
+    const { dy } = step;
     touchedDays.add(dy);
     const off = BAL_SCHEDULE_START + dy * BAL_SCHEDULE_STRIDE;
-    d.writeUInt32LE(3, off);
-    d.writeUInt32LE(0xFFFFFFFF, off + 4);
-    d.writeUInt32LE(0xFFFFFFFF, off + 8);
-    d.writeUInt32LE(BAL_IDLE_ROUND, off + 12);
+    const prevW2 = d.readUInt32LE(off + 8);
+    const prevComp = prevW2 >>> 16;
+    const prevKey = prevW2 & 0xFFFF;
+    if (prevW2 !== 0xFFFFFFFF && prevKey === 0xFFFF && prevComp !== 0xFFFF && prevComp !== fromLeagueId && prevComp !== toLeagueId) {
+      continue; // conserva marcadores de fases finales de selección (EURO / Mundial)
+    }
+    if (dy === 0) {
+      d.writeUInt32LE(0, off);
+      d.writeUInt32LE(toRef, off + 4);
+      d.writeUInt32LE(0xFFFFFFFF, off + 8);
+      d.writeUInt32LE(BAL_IDLE_ROUND, off + 12);
+    } else {
+      d.writeUInt32LE(3, off);
+      d.writeUInt32LE(0xFFFFFFFF, off + 4);
+      d.writeUInt32LE(0xFFFFFFFF, off + 8);
+      d.writeUInt32LE(BAL_IDLE_ROUND, off + 12);
+    }
   }
 
-  // Collect destination club's real unplayed matches inside [startIso .. endIso].
+  // Recoge los próximos partidos reales del club destino Y de la selección nacional dentro de [startIso .. endIso].
   const upcoming = [];
   for (let i = 0; i < MATCH_COUNT; i++) {
     const off = MATCH_TABLE + i * MATCH_STRIDE;
@@ -196,8 +278,9 @@ function syncBalScheduleAndClubSlot(d, { fromRef, toRef, gameDate = null }) {
     if (m < 1 || m > 12 || day < 1 || day > 31) continue;
     const homeRef = d.readUInt32LE(off + 0x0C);
     const awayRef = d.readUInt32LE(off + 0x10);
-    if (homeRef !== toRef && awayRef !== toRef) continue;
-    const p2 = (n) => String(n).padStart(2, '0');
+    const isClub = homeRef === toRef || awayRef === toRef;
+    const isNt = ntRef != null && (homeRef === ntRef || awayRef === ntRef);
+    if (!isClub && !isNt) continue;
     const iso = `${year}-${p2(m)}-${p2(day)}`;
     if (iso < startIso || iso > endIso) continue;
     if (isLineupPlayed(d, off)) continue;
@@ -205,14 +288,14 @@ function syncBalScheduleAndClubSlot(d, { fromRef, toRef, gameDate = null }) {
     const compWord = d.readUInt32LE(off - 4);
     const compId = compWord & 0xFFFF;
     const round = (compWord >>> 16) & 0xFF;
-    upcoming.push({ key: i, year, month: m, day, iso, compId, round });
+    upcoming.push({ key: i, year, month: m, day, iso, compId, round, isNt: Boolean(isNt && !isClub) });
   }
 
   upcoming.sort((a, b) => (a.iso < b.iso ? -1 : a.iso > b.iso ? 1 : a.key - b.key));
-  const matchDays = new Set();
+  const matchDays = new Map();
   for (const fx of upcoming) {
     const dy = dayOfYearFromDate(fx.year, fx.month, fx.day);
-    matchDays.add(dy);
+    matchDays.set(dy, fx.isNt ? ntRef : toRef);
     const off = BAL_SCHEDULE_START + dy * BAL_SCHEDULE_STRIDE;
     d.writeUInt32LE(3, off);
     d.writeUInt32LE(0xFFFFFFFF, off + 4);
@@ -220,21 +303,21 @@ function syncBalScheduleAndClubSlot(d, { fromRef, toRef, gameDate = null }) {
     d.writeUInt32LE(fx.round & 0xFF, off + 12);
   }
 
-  // Mark post-match recovery/club day (matchDay + 1) with w0=2, w1=toRef (matches FL27 pattern 48/48).
-  for (const dy of matchDays) {
+  // Marca el día siguiente al partido (matchDay + 1) con w0=2 y el equipo del partido (club o selección).
+  for (const [dy, teamRef] of matchDays) {
     const nextDy = (dy + 1) % BAL_SCHEDULE_DAYS;
-    if (!touchedDays.has(nextDy) || matchDays.has(nextDy)) continue;
+    if (nextDy === 0 || !touchedDays.has(nextDy) || matchDays.has(nextDy)) continue;
     const off = BAL_SCHEDULE_START + nextDy * BAL_SCHEDULE_STRIDE;
     if (d.readUInt32LE(off + 8) === 0xFFFFFFFF) {
       d.writeUInt32LE(2, off);
-      d.writeUInt32LE(toRef, off + 4);
+      d.writeUInt32LE(teamRef, off + 4);
       d.writeUInt32LE(0xFFFFFFFF, off + 8);
       d.writeUInt32LE(BAL_IDLE_ROUND, off + 12);
     }
   }
 
   changes.push(`calendario personal BAL (${upcoming.length} partidos)`);
-  return { changes, scheduledMatches: upcoming.length, scheduleUpdated: true, transferredHumanFlag };
+  return { changes, scheduledMatches: upcoming.length, scheduleUpdated: true, transferredHumanFlag, ntRef };
 }
 
 function assertProfileUnchanged(beforeProf, afterProf) {
@@ -397,7 +480,12 @@ function directTransferInData(source, { playerId, fromRef, toRef, gameDate = nul
   }
 
   // Sync BAL user-club slot (0xB628C8) and rebuild remaining season personal schedule (0xACC614/0xACC620).
-  const sched = syncBalScheduleAndClubSlot(d, { fromRef, toRef, gameDate });
+  const sched = syncBalScheduleAndClubSlot(d, { fromRef, toRef, gameDate, playerId });
+  if (d.length >= BAL_SCHEDULE_START + BAL_SCHEDULE_DAYS * BAL_SCHEDULE_STRIDE
+    && d.readUInt32LE(BAL_SCHEDULE_HDR + 4) === BAL_SCHEDULE_DAYS
+    && !sched.scheduleUpdated) {
+    throw new Error('No se pudo sincronizar el calendario personal BAL tras el traspaso: no se ha guardado nada.');
+  }
   changes.push(...sched.changes);
 
   // Verificación inmediata en memoria: las 25 capacidades y los campos del perfil siguen intactos.
@@ -409,8 +497,144 @@ function directTransferInData(source, { playerId, fromRef, toRef, gameDate = nul
     shirt: transferred.shirt,
     arrivalMessageType: transferred.message,
     scheduledMatches: sched.scheduledMatches,
+    scheduleUpdated: sched.scheduleUpdated,
     changes,
     beforeAbilities: beforeProf.abilities,
+  };
+}
+
+// Repara el calendario personal BAL y los punteros del club actual en memoria (sin cambiar de club).
+function repairClubScheduleInData(source, { playerId = null, gameDate = null } = {}) {
+  if (!Buffer.isBuffer(source) || source.length <= PLAYER_CLUB + JOINED_DATE_REL + 4) {
+    throw new Error('Datos de partida inválidos o incompletos: no se ha modificado nada.');
+  }
+  const pid = source.readUInt32LE(PLAYER_REC);
+  if (playerId != null && pid !== playerId) {
+    throw new Error('La partida no corresponde a tu jugador: sincroniza primero.');
+  }
+  const clubRef = source.readUInt32LE(PLAYER_CLUB);
+  if (teamOffset(source, clubRef) < 0) {
+    throw new Error('Club actual del jugador no encontrado en la partida.');
+  }
+  const beforeProf = readPlayerProfile(source, PLAYER_REC);
+  if (!beforeProf) {
+    throw new Error('No se pudo leer la ficha del jugador en la partida: no se ha modificado nada.');
+  }
+
+  const d = Buffer.from(source);
+  const sched = syncBalScheduleAndClubSlot(d, {
+    fromRef: clubRef,
+    toRef: clubRef,
+    gameDate,
+    playerId: pid,
+    repairMode: true,
+  });
+  if (!sched.scheduleUpdated) {
+    throw new Error('No se pudo reconstruir el calendario personal BAL en la partida: no se ha guardado nada.');
+  }
+
+  const afterProf = readPlayerProfile(d, PLAYER_REC);
+  assertProfileUnchanged(beforeProf, afterProf);
+
+  return {
+    data: d,
+    playerId: pid,
+    clubRef,
+    ntRef: sched.ntRef || null,
+    scheduledMatches: sched.scheduledMatches,
+    scheduleUpdated: sched.scheduleUpdated,
+    changes: sched.changes,
+    beforeAbilities: beforeProf.abilities,
+  };
+}
+
+// Repara en BL00000000 el calendario personal BAL y los punteros del club actual sin requerir ventana abierta.
+function repairClubScheduleInSave({
+  savePath,
+  backupDir,
+  playerId = null,
+  allowGameOpen = false,
+  gameRunning = defaultGameRunning,
+} = {}) {
+  if (!savePath) throw new Error('No hay ninguna partida de Football Life 2027 seleccionada.');
+  if (!backupDir) throw new Error('No se indicó la carpeta de copias de seguridad.');
+
+  const runningCheck = allowGameOpen ? () => false : gameRunning;
+  if (!allowGameOpen) {
+    let running = false;
+    try {
+      running = Boolean(runningCheck());
+    } catch {
+      throw new Error('No se pudo comprobar si Football Life 2027 está cerrado: no se ha modificado nada. Inténtalo de nuevo.');
+    }
+    if (running) {
+      throw new Error('Football Life 2027 está abierto: guarda tu partida, cierra el juego y vuelve a intentarlo.');
+    }
+  }
+
+  let clubRef = null;
+  let clubName = null;
+  let ntRef = null;
+  let ntName = null;
+  let pid = playerId;
+  let scheduledMatches = 0;
+  let changes = [];
+  let beforeAbilities = null;
+
+  const { backup } = safeSaveWrite({
+    savePath,
+    backupDir,
+    tag: 'repair-schedule',
+    gameRunning: runningCheck,
+    edit: (source) => {
+      const career = readCareer(savePath);
+      if (playerId != null && career.player.id !== playerId) {
+        throw new Error('La partida guardada ya no corresponde a este jugador: sincroniza primero.');
+      }
+      pid = career.player.id;
+      clubRef = career.club.ref;
+      clubName = career.club.name || career.teams.get(clubRef)?.name || null;
+      ntName = career.nationalTeam?.name || null;
+      const r = repairClubScheduleInData(source, {
+        playerId: pid,
+        gameDate: career.save?.date || null,
+      });
+      ntRef = r.ntRef;
+      scheduledMatches = r.scheduledMatches;
+      changes = r.changes;
+      beforeAbilities = r.beforeAbilities;
+      return r;
+    },
+    check: (d, file) => {
+      const after = readCareer(file);
+      if (after.player.id !== pid || after.club.ref !== clubRef) return false;
+      const afterProf = after.player.profile;
+      if (!afterProf || !beforeAbilities) return false;
+      for (const [k, v] of Object.entries(beforeAbilities)) {
+        if (afterProf.abilities?.[k] !== v) return false;
+      }
+      if (d.readUInt32LE(PLAYER_CLUB) !== clubRef) return false;
+      if (d.readUInt32LE(USER_CLUB_SLOT) !== clubRef) return false;
+      const clubOff = teamOffset(d, clubRef);
+      if (clubOff < 0 || d[clubOff + TEAM_USER_CTRL_OFFSET] !== 0x00) return false;
+      if (ntRef != null) {
+        const ntOff = teamOffset(d, ntRef);
+        if (ntOff < 0 || d[ntOff + TEAM_USER_CTRL_OFFSET] !== 0x00) return false;
+      }
+      return true;
+    },
+  });
+
+  return {
+    ok: true,
+    playerId: pid,
+    clubRef,
+    clubName,
+    ntRef,
+    ntName,
+    scheduledMatches,
+    changes,
+    backup,
   };
 }
 
@@ -608,16 +832,20 @@ function acceptTransferInSave({
 module.exports = {
   acceptTransferInSave,
   directTransferInData,
+  repairClubScheduleInData,
+  repairClubScheduleInSave,
   syncBalScheduleAndClubSlot,
   primaryLeagueIdInData,
   findRedirectableOffer,
   inspectTransferPlan,
+  dayOfYearFromDate,
   PLAYER_CLUB,
   TEAM_USER_CTRL_OFFSET,
   USER_CLUB_SLOT,
   BAL_LEAGUE_OFFSET,
   ACTIVE_COMP_OFFSET,
   ACTIVE_CLUB_OFFSET,
+  ACTIVE_CLUB_BACKUP_OFFSET,
   BAL_SCHEDULE_HDR,
   BAL_SCHEDULE_START,
   PREV_CLUB_REL,

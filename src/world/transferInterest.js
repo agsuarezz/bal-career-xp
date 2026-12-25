@@ -120,8 +120,10 @@ function playerSummaryFrom(snapshot) {
 
   const st = snapshot?.stats?.total || {};
   const apps = Number(st.apps || 0);
+  const minutes = Number(st.minutes || 0);
   const goals = Number(st.goals || 0);
   const assists = Number(st.assists || 0);
+  const gaPer90 = minutes >= 30 ? Math.round(((goals + assists) * 9000) / minutes) / 100 : (apps > 0 ? Math.round(((goals + assists) * 100) / apps) / 100 : 0);
   const avgRating = Number.isFinite(Number(st.avgRating)) ? Number(st.avgRating) : null;
   const careerApps = Math.max(apps, Number(p.careerRecords?.combinedTotals?.apps || 0));
 
@@ -136,9 +138,11 @@ function playerSummaryFrom(snapshot) {
     leagueId: snapshot?.league?.id ?? null,
     league: snapshot?.league?.name || null,
     apps,
+    minutes,
     careerApps,
     goals,
     assists,
+    gaPer90,
     avgRating,
     marketValue: Number.isFinite(Number(p.marketValue ?? prof.marketValue)) ? Number(p.marketValue ?? prof.marketValue) : null,
     contractUntil: p.contractUntil || null,
@@ -196,27 +200,29 @@ function evaluateMarketStage(summary) {
   // Escalón 2: 3–5 partidos (sin trayectoria previa consolidada)
   if (!isEstablished && apps <= 5) {
     const strongBurst = rating != null && rating >= 7.5 && ga >= 4;
+    const optaStrong = ga >= 2 && (rating == null || rating >= 6.4);
+    const allowModestTop5Early = optaStrong || strongBurst;
     return {
       key: 'early_radar',
-      label: 'Primeras miradas',
+      label: allowModestTop5Early ? 'Primeras miradas (radar Opta)' : 'Primeras miradas',
       currentLeagueId: leagueInfo.id,
       currentCountry: leagueInfo.country,
       currentTier: leagueInfo.tier,
       currentLevel: leagueInfo.level,
       apps,
       careerApps,
-      maxClubs: strongBurst ? 2 : (rating != null && rating < 6.3 ? 1 : 2),
+      maxClubs: (strongBurst || optaStrong) ? 3 : (rating != null && rating < 6.3 ? 1 : 2),
       maxProb: 32,
       minAcceptProb: MIN_ACCEPT_PROB,
       allowSameDivAnyCountry: true,
       allowBalancedNonTop5: true,
-      allowModestTop5: false,
+      allowModestTop5: allowModestTop5Early,
       allowForeign: true,
-      allowForeignTop5: false,
+      allowForeignTop5: allowModestTop5Early,
       allowElite: false,
       allowedStatuses: strongBurst ? ['Seguimiento', 'Interés fuerte'] : ['Seguimiento'],
-      scoutingNote: strongBurst
-        ? `Gran arranque (${apps} PJ, ${ga} G/A, nota ${rating}) en ${leagueLabel}: clubes de tu división y ligas extranjeras de nivel parecido empiezan a seguirte, pero aún es pronto para grandes ligas u ofertas firmes.`
+      scoutingNote: allowModestTop5Early
+        ? `Gran arranque (${apps} PJ, ${ga} G/A, ${summary.gaPer90?.toFixed?.(2) ?? '0.00'} G+A/90, nota ${rating ?? '-'}) en ${leagueLabel}: clubes de tu división, ligas equilibradas y algún modesto de 1.ª División empiezan a seguirte.`
         : `Llevas solo ${apps} partidos en ${leagueLabel}: algún club de tu categoría o de ligas equilibradas te vigila de cerca. Necesitas regularidad para recibir ofertas concretas.`,
     };
   }
@@ -297,9 +303,11 @@ function buildClubIndex(career, currentLeagueId) {
     }
   }
 
-  // Tablas de posiciones por competición doméstica.
+  // Tablas de posiciones por competición doméstica (incluye también ligas reconocidas fuera de LEAGUE_BY_ID).
+  const discoveredLeagues = new Set();
+  for (const map of counts.values()) for (const cid of map.keys()) discoveredLeagues.add(cid);
   const leagueTables = new Map();
-  const tableIds = new Set([...Object.keys(LEAGUE_BY_ID).map(Number), currentLeagueId].filter((x) => Number.isFinite(x)));
+  const tableIds = new Set([...Object.keys(LEAGUE_BY_ID).map(Number), currentLeagueId, ...discoveredLeagues].filter((x) => Number.isFinite(x)));
   for (const compId of tableIds) {
     const info = classifyLeague(compId, career.competitions?.get?.(compId));
     if (!info) continue;
@@ -359,9 +367,12 @@ function isClubEligible(candidate, stage, summary, currentClubPrestige = null) {
     return sameLeague || (sameTier && !candidate.isTop5) || modestMinor;
   }
 
-  // Escalón 2 (3–5 PJ): misma división (cualquier país) o ligas menores/intermedias equilibradas (sin 1ª top-5 ni grandes).
+  // Escalón 2 (3–5 PJ): misma división (cualquier país) o ligas menores/intermedias equilibradas (+ modesto 1ª si Opta destaca).
   if (stage.key === 'early_radar') {
-    if (candidate.isTop5 && candidate.tier === 1) return false;
+    if (candidate.isTop5 && candidate.tier === 1) {
+      if (!stage.allowModestTop5) return false;
+      return candidate.rankFrac <= 0.45 && candidate.prestige <= 0.76;
+    }
     const balancedMinor = !candidate.isTop5 && (candidate.level ?? candidate.prestige) <= stage.currentLevel + 0.10 && candidate.rankFrac <= 0.70;
     return sameLeague || (sameTier && !candidate.isTop5) || balancedMinor;
   }
@@ -408,9 +419,11 @@ function computeEvalFingerprint({ snapshot, summary, saveOffers, saveInterests }
     snapshot?.gameDate || '',
     summary.clubRef ?? '',
     summary.apps,
+    summary.minutes ?? 0,
     summary.careerApps,
     summary.goals,
     summary.assists,
+    summary.gaPer90 ?? 0,
     summary.avgRating ?? '',
     summary.ovr,
     offersKey,
@@ -713,7 +726,8 @@ function deterministicScore(candidate, summary, stage, gameDate, careerKey = '')
   const form = summary.avgRating != null ? clamp((summary.avgRating - 6.0) / 1.8, 0.05, 1) : 0.35;
   const appsFactor = clamp(Math.max(summary.apps, summary.careerApps * 0.85) / 18, 0.08, 1);
   const outputPerGame = summary.apps > 0 ? (summary.goals + summary.assists * 0.7) / summary.apps : 0;
-  const output = clamp(outputPerGame / 0.9, 0, 1);
+  const ga90Boost = clamp((summary.gaPer90 || 0) / 1.1, 0, 1);
+  const output = clamp(Math.max(outputPerGame / 0.9, ga90Boost * 0.95), 0, 1);
   const fit = Math.exp(-((candidate.gap) ** 2) / (2 * 0.14 ** 2));
   const noise = 0.88 + (hash(`${careerKey || summary.name || ''}|${candidate.clubRef}`) % 240) / 1000;
   const windowBoost = isOpen ? 1.06 : 0.92;
@@ -774,20 +788,33 @@ function deterministicRank({ summary, stage, candidates, gameDate, limit, career
   const picked = [];
   const used = new Set();
   const leagueCount = new Map();
+  let earlyTop5Count = 0;
+  const candByRef = new Map(candidates.map((c) => [c.clubRef, c]));
+  const canPickEarlyTop5 = (item) => {
+    if (stage.key !== 'early_radar') return true;
+    const c = candByRef.get(item.clubRef);
+    if (!c || !(c.isTop5 && c.tier === 1) || c.fromSaveOffer || c.fromSaveInterest) return true;
+    return earlyTop5Count < 1;
+  };
   for (const item of scored) {
     if (picked.length >= cap) break;
-    const wasPrev = Boolean(candidates.find((c) => c.clubRef === item.clubRef)?.wasFollowing);
+    if (!canPickEarlyTop5(item)) continue;
+    const c = candByRef.get(item.clubRef);
+    const wasPrev = Boolean(c?.wasFollowing);
     if (item.fromSaveOffer || item.fromSaveInterest || wasPrev || (leagueCount.get(item.league) || 0) < 1) {
       picked.push(item);
       used.add(item.clubRef);
       leagueCount.set(item.league, (leagueCount.get(item.league) || 0) + 1);
+      if (c && c.isTop5 && c.tier === 1 && !c.fromSaveOffer && !c.fromSaveInterest) earlyTop5Count++;
     }
   }
   for (const item of scored) {
     if (picked.length >= cap) break;
-    if (used.has(item.clubRef)) continue;
+    if (used.has(item.clubRef) || !canPickEarlyTop5(item)) continue;
+    const c = candByRef.get(item.clubRef);
     picked.push(item);
     used.add(item.clubRef);
+    if (c && c.isTop5 && c.tier === 1 && !c.fromSaveOffer && !c.fromSaveInterest) earlyTop5Count++;
   }
   return picked;
 }
@@ -857,7 +884,8 @@ function getTransferWindowStatus(gameDate, windows = null) {
 
   if (parsed.length > 0) {
     const current = parsed.find((w) => date >= w.open && date <= w.close) || null;
-    const next = parsed.find((w) => w.open > date) || fallbackNextWindow(date);
+    const maxClose = parsed.reduce((mx, w) => (w.close > mx ? w.close : mx), '');
+    const staleForDate = maxClose && date > maxClose;
     if (current) {
       const label = current.period === 'verano' ? 'Mercado de verano abierto' : 'Mercado de invierno abierto';
       return {
@@ -866,19 +894,22 @@ function getTransferWindowStatus(gameDate, windows = null) {
         label,
         gameDate: date,
         currentWindow: current,
-        nextWindow: next,
+        nextWindow: parsed.find((w) => w.open > date) || fallbackNextWindow(date),
         message: `${label} (${current.open} – ${current.close}). Puedes aplicar fichajes en la partida.`,
       };
     }
-    return {
-      open: false,
-      period: null,
-      label: 'Mercado cerrado',
-      gameDate: date,
-      currentWindow: null,
-      nextWindow: next,
-      message: `Mercado cerrado (${date}). Solo se puede fichar en verano (jul–ago) o invierno (ene). Próxima ventana: ${next.period} (${next.open} – ${next.close}).`,
-    };
+    if (!staleForDate) {
+      const next = parsed.find((w) => w.open > date) || fallbackNextWindow(date);
+      return {
+        open: false,
+        period: null,
+        label: 'Mercado cerrado',
+        gameDate: date,
+        currentWindow: null,
+        nextWindow: next,
+        message: `Mercado cerrado (${date}). Solo se puede fichar en verano (jul–ago) o invierno (ene). Próxima ventana: ${next.period} (${next.open} – ${next.close}).`,
+      };
+    }
   }
 
   // Respaldo por mes si la tabla de ventanas no está disponible.
@@ -950,6 +981,7 @@ function listAllPlayableClubs(career, snapshot, state = null) {
     const page = pages[String(handle).toLowerCase()] || null;
     const league = meta?.league || page?.league || 'Otras ligas';
     const emblem = page?.emblem || byId.get(Number(clubId)) || null;
+    const rosterCount = Array.isArray(t.roster) ? t.roster.length : null;
     leagueSet.add(league);
     clubs.push({
       clubRef: t.ref,
@@ -958,6 +990,8 @@ function listAllPlayableClubs(career, snapshot, state = null) {
       league,
       handle,
       emblem,
+      rosterCount,
+      isFull: rosterCount != null && rosterCount >= 40,
     });
   }
 
@@ -1124,12 +1158,17 @@ async function analyzeTransferInterest({
       });
       const parsedItems = parseTransferInterestJson(raw);
       const seen = new Set();
+      let aiEarlyTop5 = 0;
       for (const item of parsedItems) {
         if (clubs.length >= effectiveCap) break;
         const matched = matchCandidate(item, byRef, candidates, summary.clubRef);
         if (!matched || seen.has(matched.clubRef)) continue;
         // Doble barrera de seguridad por si la IA inventa o intenta colar un club no elegible.
         if (!isClubEligible(matched, stage, summary, currentClubPrestige)) continue;
+        if (stage.key === 'early_radar' && matched.isTop5 && matched.tier === 1 && !matched.fromSaveOffer && !matched.fromSaveInterest) {
+          if (aiEarlyTop5 >= 1) continue;
+          aiEarlyTop5++;
+        }
         seen.add(matched.clubRef);
         const detProb = deterministicScore(matched, summary, stage, gameDate, careerKey);
         const probability = normalizeProbability(

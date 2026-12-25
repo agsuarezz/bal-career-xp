@@ -1787,15 +1787,19 @@ function pickCompanionName(state, snapshot, actionId) {
   return '';
 }
 
-function queueSaveEffects(hub, saveEffects, reason = '') {
-  if (!saveEffects) return;
+function queueSaveEffects(hubOrState, saveEffects, reason = '') {
+  if (!hubOrState || !saveEffects) return null;
+  const isState = Boolean(hubOrState.snapshot || hubOrState.careerId || hubOrState.lifeHub || !('calibrated' in hubOrState));
+  const hub = isState ? ensureLifeHub(hubOrState, hubOrState.snapshot) : hubOrState;
   const p = (hub.pendingSaveEffects ||= { affectionDelta: 0, formArrowDelta: 0, reasons: [] });
+  p.reasons ||= [];
   if (saveEffects.affectionDelta) p.affectionDelta = clamp((p.affectionDelta || 0) + saveEffects.affectionDelta, -8, 8);
   if (saveEffects.formArrowDelta) p.formArrowDelta = clamp((p.formArrowDelta || 0) + saveEffects.formArrowDelta, -1, 1);
   const cleanReason = cleanText(reason, 80);
   if (cleanReason && !p.reasons.includes(cleanReason)) {
     p.reasons = [...p.reasons, cleanReason].slice(-5);
   }
+  return p;
 }
 
 function clearPendingSaveEffects(state, applied = null) {
@@ -1936,5 +1940,6 @@ module.exports = {
   ownedMonthlyCost,
   assetNetWorth,
   lifeHubFacts,
+  queueSaveEffects,
   clearPendingSaveEffects,
 };

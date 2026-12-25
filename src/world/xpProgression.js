@@ -187,9 +187,10 @@ function upgradeCost(ovr, currentVal, mode = DEFAULT_XP_MODE) {
   return Math.max(35, Math.round((60 * ovrFactor * statFactor * m.costMult) / 5) * 5);
 }
 
-// XP ganada en un partido jugado (escalada por el modo activo).
-function matchXp(m, mode = DEFAULT_XP_MODE) {
-  const mult = modeOf(mode).gainMult;
+// XP ganada en un partido jugado (escalada por el modo activo y multiplicador de partido clave).
+function matchXp(m, mode = DEFAULT_XP_MODE, multiplier = 1) {
+  const keyMult = Math.max(1, Number(multiplier) || 1);
+  const mult = modeOf(mode).gainMult * keyMult;
   const starterXp = Math.round((m.starter ? 25 : 15) * mult);
   const goals = Math.max(0, Number(m.goals) || 0);
   const assists = Math.max(0, Number(m.assists) || 0);
@@ -208,6 +209,7 @@ function matchXp(m, mode = DEFAULT_XP_MODE) {
     assistsXp,
     ratingXp,
     motmXp,
+    keyMultiplier: keyMult,
   };
 }
 
@@ -215,11 +217,18 @@ function matchXp(m, mode = DEFAULT_XP_MODE) {
 function collectPlayedMatches(state) {
   const byKey = new Map();
   const meName = state?.snapshot?.player?.name || '';
+  const keyFixtures = state?.keyFixtures || {};
 
   const put = (m) => {
     if (!m || !m.date) return;
     const key = `${m.date}|${m.home || ''}|${m.away || ''}`;
     const prev = byKey.get(key);
+    const rating = Number.isFinite(Number(m.rating)) ? Number(m.rating) : (prev?.rating ?? null);
+    const kf = keyFixtures[key];
+    const rawMult = Number(kf?.multiplier) > 1 ? Number(kf.multiplier) : 1;
+    const minRating = Number.isFinite(Number(kf?.minRatingForMultiplier)) ? Number(kf.minRatingForMultiplier) : 6.0;
+    const keyMultiplier = (rawMult > 1 && Number.isFinite(rating) && rating < minRating) ? 1 : rawMult;
+    const keyReasons = Array.isArray(kf?.reasons) ? kf.reasons : [];
     const merged = {
       key,
       date: m.date,
@@ -229,10 +238,12 @@ function collectPlayedMatches(state) {
       score: m.score || prev?.score || null,
       minutes: Number(m.minutes ?? prev?.minutes ?? 0),
       starter: Boolean(m.starter ?? prev?.starter),
-      rating: Number.isFinite(Number(m.rating)) ? Number(m.rating) : (prev?.rating ?? null),
+      rating,
       goals: Math.max(Number(m.goals || 0), Number(prev?.goals || 0)),
       assists: Math.max(Number(m.assists || 0), Number(prev?.assists || 0)),
       motm: Boolean(m.motm || prev?.motm),
+      keyMultiplier,
+      keyReasons,
     };
     byKey.set(key, merged);
   };
@@ -279,14 +290,38 @@ function collectPlayedMatches(state) {
 }
 
 function ensureXpState(state) {
-  state.xpProgress ||= { mode: DEFAULT_XP_MODE, spent: 0, pending: [], pendingSkills: [], allowOverCap: false, history: [] };
+  state.xpProgress ||= { mode: DEFAULT_XP_MODE, spent: 0, pending: [], pendingSkills: [], allowOverCap: false, history: [], challengeBonuses: {}, challengePenalties: {}, agentBonuses: {}, agentPenalties: {} };
   if (!XP_MODES[state.xpProgress.mode]) state.xpProgress.mode = DEFAULT_XP_MODE;
   if (!Number.isFinite(Number(state.xpProgress.spent))) state.xpProgress.spent = 0;
   if (!Array.isArray(state.xpProgress.pending)) state.xpProgress.pending = [];
   if (!Array.isArray(state.xpProgress.pendingSkills)) state.xpProgress.pendingSkills = [];
   if (typeof state.xpProgress.allowOverCap !== 'boolean') state.xpProgress.allowOverCap = false;
   if (!Array.isArray(state.xpProgress.history)) state.xpProgress.history = [];
+  if (!state.xpProgress.challengeBonuses || typeof state.xpProgress.challengeBonuses !== 'object' || Array.isArray(state.xpProgress.challengeBonuses)) {
+    state.xpProgress.challengeBonuses = {};
+  }
+  if (!state.xpProgress.challengePenalties || typeof state.xpProgress.challengePenalties !== 'object' || Array.isArray(state.xpProgress.challengePenalties)) {
+    state.xpProgress.challengePenalties = {};
+  }
+  if (!state.xpProgress.agentBonuses || typeof state.xpProgress.agentBonuses !== 'object' || Array.isArray(state.xpProgress.agentBonuses)) {
+    state.xpProgress.agentBonuses = {};
+  }
+  if (!state.xpProgress.agentPenalties || typeof state.xpProgress.agentPenalties !== 'object' || Array.isArray(state.xpProgress.agentPenalties)) {
+    state.xpProgress.agentPenalties = {};
+  }
   return state.xpProgress;
+}
+
+function computeChallengeXpDelta(xp) {
+  const bonuses = Object.values(xp?.challengeBonuses || {}).reduce((s, b) => s + Math.max(0, Number(b?.xp) || 0), 0);
+  const penalties = Object.values(xp?.challengePenalties || {}).reduce((s, p) => s + Math.max(0, Number(p?.xp) || 0), 0);
+  return { bonuses, penalties, net: bonuses - penalties };
+}
+
+function computeAgentXpDelta(xp) {
+  const bonuses = Object.values(xp?.agentBonuses || {}).reduce((s, b) => s + Math.max(0, Number(b?.xp) || 0), 0);
+  const penalties = Object.values(xp?.agentPenalties || {}).reduce((s, p) => s + Math.max(0, Number(p?.xp) || 0), 0);
+  return { bonuses, penalties, net: bonuses - penalties };
 }
 
 function ownedSkillsOf(state) {
@@ -348,8 +383,16 @@ function computeXpSummary(state) {
   const prof = state?.snapshot?.player?.profile;
   const baseAbilities = { ...(prof?.abilities || {}) };
   const position = prof?.position || 'AC';
-  const matches = collectPlayedMatches(state).map((m) => ({ ...m, xp: matchXp(m, mode) }));
-  const earned = matches.reduce((sum, m) => sum + m.xp.total, 0);
+  const matches = collectPlayedMatches(state).map((m) => ({ ...m, xp: matchXp(m, mode, m.keyMultiplier) }));
+  const matchEarned = matches.reduce((sum, m) => sum + m.xp.total, 0);
+  const { bonuses: challengeBonusXp, penalties: challengePenaltyXp, net: challengeNetXp } = computeChallengeXpDelta(xp);
+  const { bonuses: agentBonusXp, penalties: agentPenaltyXp, net: agentNetXp } = computeAgentXpDelta(xp);
+  const earned = Math.max(0, matchEarned + challengeNetXp + agentNetXp);
+  const nextSnap = state?.snapshot?.next;
+  const nextKey = nextSnap?.date ? `${nextSnap.date}|${nextSnap.home || ''}|${nextSnap.away || ''}` : null;
+  const nextKf = nextKey ? state?.keyFixtures?.[nextKey] : null;
+  const keyMultiplier = nextKf?.multiplier ?? 1;
+  const keyReasons = Array.isArray(nextKf?.reasons) ? nextKf.reasons : [];
 
   const effectiveAbilities = { ...baseAbilities };
   const pendingDeltas = {};
@@ -412,6 +455,15 @@ function computeXpSummary(state) {
     modeInfo,
     modes: XP_MODE_LIST,
     earned,
+    matchEarned,
+    challengeBonusXp,
+    challengePenaltyXp,
+    challengeNetXp,
+    agentBonusXp,
+    agentPenaltyXp,
+    agentNetXp,
+    keyMultiplier,
+    keyReasons,
     spent: xp.spent,
     pendingCost,
     pendingSkillCost,
@@ -646,7 +698,10 @@ function setXpMode(state, rawMode) {
   let { projectedOvr } = recalcPendingAbilities(xp, baseAbilities, position, xp.mode);
   recalcPendingSkills(xp, owned, projectedOvr, xp.mode);
 
-  const earned = collectPlayedMatches(state).reduce((sum, m) => sum + matchXp(m, xp.mode).total, 0);
+  const matchEarned = collectPlayedMatches(state).reduce((sum, m) => sum + matchXp(m, xp.mode, m.keyMultiplier).total, 0);
+  const { net: challengeNetXp } = computeChallengeXpDelta(xp);
+  const { net: agentNetXp } = computeAgentXpDelta(xp);
+  const earned = Math.max(0, matchEarned + challengeNetXp + agentNetXp);
   const budget = Math.max(0, earned - (Number(xp.spent) || 0));
   const pendingTotal = () => (
     xp.pending.reduce((s, x) => s + (Number(x.cost) || 0), 0)

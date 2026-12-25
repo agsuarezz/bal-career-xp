@@ -1,0 +1,89 @@
+{
+  "leagues": {
+    "17": { "id": 17, "name": "Premier League", "country": "EN", "region": "anglo", "tier": "top5_mid", "baseReputation": 21, "minOvr": 73, "aliases": ["premier league"] },
+    "79": { "id": 79, "name": "EFL Championship", "country": "EN", "region": "anglo", "tier": "top5_tier2", "baseReputation": 12, "minOvr": 64, "aliases": ["efl championship", "championship"] },
+    "19": { "id": 19, "name": "LaLiga", "country": "ES", "region": "iberia", "tier": "top5_mid", "baseReputation": 20, "minOvr": 72, "aliases": ["laliga", "laliga santander", "laliga ea sports"] },
+    "80": { "id": 80, "name": "LaLiga 2", "country": "ES", "region": "iberia", "tier": "top5_tier2", "baseReputation": 11, "minOvr": 62, "aliases": ["laliga 2", "laliga hypermotion", "segunda division"] },
+    "18": { "id": 18, "name": "Serie A TIM", "country": "IT", "region": "italia", "tier": "top5_mid", "baseReputation": 20, "minOvr": 72, "aliases": ["serie a", "serie a tim", "serie a enilive"] },
+    "82": { "id": 82, "name": "Serie BKT", "country": "IT", "region": "italia", "tier": "top5_tier2", "baseReputation": 10, "minOvr": 61, "aliases": ["serie b", "serie bkt"] },
+    "20": { "id": 20, "name": "Ligue 1", "country": "FR", "region": "centroeuropa", "tier": "top5_mid", "baseReputation": 19, "minOvr": 71, "aliases": ["ligue 1", "ligue 1 uber eats", "ligue 1 mcdonald's"] },
+    "81": { "id": 81, "name": "Ligue 2 BKT", "country": "FR", "region": "centroeuropa", "tier": "top5_tier2", "baseReputation": 10, "minOvr": 61, "aliases": ["ligue 2", "ligue 2 bkt"] },
+    "50": { "id": 50, "name": "Bundesliga", "country": "DE", "region": "centroeuropa", "tier": "top5_mid", "baseReputation": 20, "minOvr": 72, "aliases": ["bundesliga"] },
+    "21": { "id": 21, "name": "Eredivisie", "country": "NL", "region": "norte_benelux", "tier": "bridge_high", "baseReputation": 15, "minOvr": 67, "aliases": ["eredivisie"] },
+    "22": { "id": 22, "name": "Liga Portugal Betclic", "country": "PT", "region": "iberia", "tier": "bridge_high", "baseReputation": 16, "minOvr": 67, "aliases": ["liga nos", "liga portugal", "liga portugal betclic", "primeira liga"] },
+    "115": { "id": 115, "name": "Jupiler Pro League", "country": "BE", "region": "norte_benelux", "tier": "bridge_mid", "baseReputation": 14, "minOvr": 66, "aliases": ["jupiler pro league", "pro league"] },
+    "133": { "id": 133, "name": "Scottish Premiership", "country": "SC", "region": "anglo", "tier": "bridge_mid", "baseReputation": 13, "minOvr": 65, "aliases": ["scottish premiership", "spfl"] },
+    "141": { "id": 141, "name": "3F Superliga", "country": "DK", "region": "norte_benelux", "tier": "bridge_mid", "baseReputation": 12, "minOvr": 65, "aliases": ["superliga", "3f superliga"] },
+    "118": { "id": 118, "name": "Trendyol Süper Lig", "country": "TR", "region": "este_exoticas", "tier": "secondary_exotic", "baseReputation": 13, "minOvr": 68, "aliases": ["super lig", "süper lig", "trendyol süper lig"] },
+    "116": { "id": 116, "name": "Mir Russian Premier Liga", "country": "RU", "region": "este_exoticas", "tier": "secondary_exotic", "baseReputation": 13, "minOvr": 68, "aliases": ["russian premier liga", "mir russian premier liga", "tinkoff russian premier liga"] },
+    "117": { "id": 117, "name": "Super League Greece", "country": "GR", "region": "este_exoticas", "tier": "secondary_exotic", "baseReputation": 12, "minOvr": 66, "aliases": ["super league", "super league greece"] },
+    "162": { "id": 162, "name": "Saudi Pro League", "country": "SA", "region": "asia_na", "tier": "secondary_exotic", "baseReputation": 14, "minOvr": 69, "aliases": ["saudi pro league", "roshn saudi league"] },
+    "52": { "id": 52, "name": "J1 League", "country": "JP", "region": "asia_na", "tier": "secondary_exotic", "baseReputation": 11, "minOvr": 64, "aliases": ["j1 league"] },
+    "120": { "id": 120, "name": "CFA Super League", "country": "CN", "region": "asia_na", "tier": "secondary_exotic", "baseReputation": 10, "minOvr": 64, "aliases": ["cfa super league", "chinese super league"] },
+    "29": { "id": 29, "name": "Brasileirão Série A", "country": "BR", "region": "latam", "tier": "americas_top", "baseReputation": 16, "minOvr": 68, "aliases": ["brasileirão", "brasileirao", "brasileirão série a", "brasileirão assaí"] },
+    "163": { "id": 163, "name": "Brasileirão Série B", "country": "BR", "region": "latam", "tier": "americas_tier2", "baseReputation": 10, "minOvr": 61, "aliases": ["brasileirão série b", "serie b brazil"] },
+    "30": { "id": 30, "name": "Liga Profesional Argentina", "country": "AR", "region": "latam", "tier": "americas_top", "baseReputation": 15, "minOvr": 67, "aliases": ["liga profesional", "liga profesional de fútbol"] },
+    "67": { "id": 67, "name": "Liga de Primera", "country": "CL", "region": "latam", "tier": "americas_top", "baseReputation": 12, "minOvr": 64, "aliases": ["liga de primera", "campeonato planvital"] },
+    "119": { "id": 119, "name": "Liga BetPlay DIMAYOR", "country": "CO", "region": "latam", "tier": "americas_top", "baseReputation": 12, "minOvr": 64, "aliases": ["liga betplay", "liga betplay dimayor"] },
+    "168": { "id": 168, "name": "Liga BetPlay I", "country": "CO", "region": "latam", "tier": "americas_top", "baseReputation": 12, "minOvr": 64, "aliases": ["liga betplay"] },
+    "169": { "id": 169, "name": "Liga BetPlay II", "country": "CO", "region": "latam", "tier": "americas_top", "baseReputation": 12, "minOvr": 64, "aliases": ["liga betplay"] },
+    "51": { "id": 51, "name": "MLS", "country": "US", "region": "asia_na", "tier": "secondary_exotic", "baseReputation": 13, "minOvr": 67, "aliases": ["mls", "major league soccer"] },
+    "166": { "id": 166, "name": "MLS First Round", "country": "US", "region": "asia_na", "tier": "secondary_exotic", "baseReputation": 13, "minOvr": 67, "aliases": ["mls first round"] },
+    "167": { "id": 167, "name": "MLS Second Round", "country": "US", "region": "asia_na", "tier": "secondary_exotic", "baseReputation": 13, "minOvr": 67, "aliases": ["mls second round"] }
+  },
+  "regionCompatibility": {
+    "iberia": ["iberia", "italia", "latam"],
+    "italia": ["italia", "iberia", "centroeuropa"],
+    "anglo": ["anglo", "norte_benelux", "centroeuropa"],
+    "centroeuropa": ["centroeuropa", "norte_benelux", "anglo", "italia"],
+    "norte_benelux": ["norte_benelux", "anglo", "centroeuropa"],
+    "este_exoticas": ["este_exoticas", "centroeuropa"],
+    "latam": ["latam", "iberia", "italia"],
+    "asia_na": ["asia_na", "anglo"]
+  },
+  "progression": {
+    "top5_tier2": {
+      "solid": ["top5_tier2", "top5_low", "bridge_mid"],
+      "ambitious": ["bridge_high", "top5_mid"],
+      "minRepForFirstDiv": 34,
+      "minRepForMidFirstDiv": 48
+    },
+    "top5_low": {
+      "solid": ["top5_low", "bridge_high", "bridge_mid", "top5_tier2"],
+      "ambitious": ["top5_mid"],
+      "minRepForMidFirstDiv": 45
+    },
+    "top5_mid": {
+      "solid": ["top5_mid", "top5_low", "bridge_high"],
+      "ambitious": ["top5_elite"],
+      "minRepForElite": 64
+    },
+    "top5_elite": {
+      "solid": ["top5_elite", "top5_mid"],
+      "ambitious": ["top5_elite"],
+      "minRepForElite": 72
+    },
+    "bridge_mid": {
+      "solid": ["bridge_mid", "bridge_high", "top5_tier2", "top5_low"],
+      "ambitious": ["top5_mid"],
+      "minRepForFirstDiv": 34
+    },
+    "bridge_high": {
+      "solid": ["bridge_high", "top5_low", "top5_mid"],
+      "ambitious": ["top5_elite"],
+      "minRepForElite": 64
+    },
+    "americas_tier2": {
+      "solid": ["americas_tier2", "americas_top", "top5_tier2"],
+      "ambitious": ["bridge_mid", "bridge_high"]
+    },
+    "americas_top": {
+      "solid": ["americas_top", "bridge_high", "bridge_mid", "top5_low"],
+      "ambitious": ["top5_mid", "top5_elite"]
+    },
+    "secondary_exotic": {
+      "solid": ["secondary_exotic", "bridge_mid", "top5_tier2"],
+      "ambitious": ["bridge_high", "top5_low", "top5_mid"]
+    }
+  }
+}

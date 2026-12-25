@@ -1,0 +1,302 @@
+{
+  "fuente_media": "fl27_manual",
+  "earlyBreakCost": {
+    "type": "xp",
+    "xp": 150,
+    "reputation": 8
+  },
+  "vetoedPenalty": {
+    "type": "reputation",
+    "reputation": 10,
+    "xp": 120
+  },
+  "archetypes": {
+    "nacional": {
+      "label": "Especialista nacional",
+      "short": "Nacional",
+      "desc": "Prioriza ligas y clubes del país actual, con contactos directos en la federación."
+    },
+    "mediterraneo": {
+      "label": "Puente mediterráneo",
+      "short": "Mediterráneo",
+      "desc": "Red sólida entre España, Italia y Portugal para saltos culturales fluidos."
+    },
+    "norte": {
+      "label": "Red norte / física",
+      "short": "Norte",
+      "desc": "Conexiones en Inglaterra, Alemania, Francia y Benelux para fútbol de alto ritmo."
+    },
+    "minutos": {
+      "label": "Arquitecto de minutos",
+      "short": "Minutos",
+      "desc": "Busca encaje táctico y titularidad real; otorga bono extra de XP al firmar en club compatible."
+    },
+    "comercial": {
+      "label": "Comercial / oportunista",
+      "short": "Comercial",
+      "desc": "Único perfil que abre ligas secundarias o exóticas (Arabia, Turquía, Rusia, MLS, Bélgica) con riesgo de reputación."
+    }
+  },
+  "tiers": {
+    "60-69": [
+      {
+        "id": "ag_60_nacional",
+        "name": "Mateo Ibarra",
+        "tier": "60-69",
+        "minReputation": 0,
+        "mandateSeasons": 1,
+        "archetype": "nacional",
+        "specialty": "Especialista en cantera y categorías nacionales",
+        "bio": "Agente cercano a clubes formativos y segundas divisiones; ideal para tus primeros contratos."
+      },
+      {
+        "id": "ag_60_mediterraneo",
+        "name": "Luca Bellini",
+        "tier": "60-69",
+        "minReputation": 6,
+        "mandateSeasons": 1,
+        "archetype": "mediterraneo",
+        "specialty": "Ojeo joven entre España, Italia y Portugal",
+        "bio": "Mueve cesiones y primeros saltos hacia clubes modestos del arco mediterráneo."
+      },
+      {
+        "id": "ag_60_norte",
+        "name": "Tobias Lindner",
+        "tier": "60-69",
+        "minReputation": 8,
+        "mandateSeasons": 1,
+        "archetype": "norte",
+        "specialty": "Desarrollo físico en Francia, Alemania y Reino Unido",
+        "bio": "Conecta promesas tempranas con clubes formadores de Europa central y británica."
+      },
+      {
+        "id": "ag_60_minutos",
+        "name": "Hugo Salgado",
+        "tier": "60-69",
+        "minReputation": 4,
+        "mandateSeasons": 1,
+        "archetype": "minutos",
+        "specialty": "Garantía de minutos y progresión juvenil",
+        "bio": "Evita banquillos prematuros buscando huecos reales en plantilla según tu posición."
+      },
+      {
+        "id": "ag_60_comercial",
+        "name": "Samir Haddad",
+        "tier": "60-69",
+        "minReputation": 10,
+        "mandateSeasons": 1,
+        "archetype": "comercial",
+        "specialty": "Ventanas alternativas y mercados emergentes",
+        "bio": "Abre puertas rápidas fuera de los focos tradicionales si buscas salario o minutos inmediatos."
+      }
+    ],
+    "70-79": [
+      {
+        "id": "ag_70_nacional",
+        "name": "Álvaro Santamaría",
+        "tier": "70-79",
+        "minReputation": 25,
+        "mandateSeasons": 1,
+        "archetype": "nacional",
+        "specialty": "Ascensos y consolidación en Primera nacional",
+        "bio": "Referente para dar el salto de 2.ª división o consolidarse en la élite doméstica."
+      },
+      {
+        "id": "ag_70_mediterraneo",
+        "name": "Marco Ferraro",
+        "tier": "70-79",
+        "minReputation": 30,
+        "mandateSeasons": 2,
+        "archetype": "mediterraneo",
+        "specialty": "Corredor LaLiga – Serie A – Liga Portugal",
+        "bio": "Negocia traspasos inteligentes hacia clubes puente y primera división mediterránea."
+      },
+      {
+        "id": "ag_70_norte",
+        "name": "Claire Beaumont",
+        "tier": "70-79",
+        "minReputation": 34,
+        "mandateSeasons": 2,
+        "archetype": "norte",
+        "specialty": "Championship, Ligue 1, Bundesliga y Eredivisie",
+        "bio": "Especialista en detectar clubes con proyecto de juego ofensivo en ligas del norte."
+      },
+      {
+        "id": "ag_70_minutos",
+        "name": "Daniela Cárdenas",
+        "tier": "70-79",
+        "minReputation": 27,
+        "mandateSeasons": 1,
+        "archetype": "minutos",
+        "specialty": "Titularidad garantizada y ajuste posicional",
+        "bio": "Analiza el once rival para llevarte donde serás titular indiscutible (+80 XP extra al firmar)."
+      },
+      {
+        "id": "ag_70_comercial",
+        "name": "Viktor Kovalenko",
+        "tier": "70-79",
+        "minReputation": 36,
+        "mandateSeasons": 1,
+        "archetype": "comercial",
+        "specialty": "Turquía, Rusia, Bélgica, Grecia y destinos exóticos",
+        "bio": "Activa mercados puente o exóticos con prima rápida, asumiendo riesgo de exposición."
+      }
+    ],
+    "80-84": [
+      {
+        "id": "ag_80_nacional",
+        "name": "Javier Montesinos",
+        "tier": "80-84",
+        "minReputation": 50,
+        "mandateSeasons": 2,
+        "archetype": "nacional",
+        "specialty": "Clubes europeos de tu país",
+        "bio": "Coloca titulares contrastados en la zona noble y plazas continentales domésticas."
+      },
+      {
+        "id": "ag_80_mediterraneo",
+        "name": "Giulia Conti",
+        "tier": "80-84",
+        "minReputation": 54,
+        "mandateSeasons": 2,
+        "archetype": "mediterraneo",
+        "specialty": "Clubes Champions/Europa League del sur de Europa",
+        "bio": "Acceso directo a direcciones deportivas de LaLiga, Serie A y los grandes de Portugal."
+      },
+      {
+        "id": "ag_80_norte",
+        "name": "Henrik Lindqvist",
+        "tier": "80-84",
+        "minReputation": 56,
+        "mandateSeasons": 2,
+        "archetype": "norte",
+        "specialty": "Premier League, Bundesliga y Ligue 1 competitiva",
+        "bio": "Experto en grandes traspasos hacia las ligas más físicas y exigentes de Europa."
+      },
+      {
+        "id": "ag_80_minutos",
+        "name": "Nuria Valdivia",
+        "tier": "80-84",
+        "minReputation": 52,
+        "mandateSeasons": 1,
+        "archetype": "minutos",
+        "specialty": "Liderazgo táctico en equipos de primer nivel",
+        "bio": "Prioriza rol de jugador clave y minutos de calidad antes que ser fondo de armario."
+      },
+      {
+        "id": "ag_80_comercial",
+        "name": "Tariq Al-Mansoor",
+        "tier": "80-84",
+        "minReputation": 58,
+        "mandateSeasons": 1,
+        "archetype": "comercial",
+        "specialty": "Contratos millonarios en Arabia, Turquía y MLS",
+        "bio": "Desbloquea operaciones mediáticas en ligas no tradicionales a costa de menor prestigio deportivo."
+      }
+    ],
+    "85-89": [
+      {
+        "id": "ag_85_nacional",
+        "name": "Roberto Mendoza",
+        "tier": "85-89",
+        "minReputation": 68,
+        "mandateSeasons": 2,
+        "archetype": "nacional",
+        "specialty": "Aspirantes al título nacional",
+        "bio": "Negocia estatus de estrella y capitanía potencial en los gigantes del campeonato local."
+      },
+      {
+        "id": "ag_85_mediterraneo",
+        "name": "Lorenzo Visconti",
+        "tier": "85-89",
+        "minReputation": 70,
+        "mandateSeasons": 2,
+        "archetype": "mediterraneo",
+        "specialty": "Élite española e italiana",
+        "bio": "Socio habitual de los aspirantes a Champions League en España e Italia."
+      },
+      {
+        "id": "ag_85_norte",
+        "name": "Oliver Kensington",
+        "tier": "85-89",
+        "minReputation": 72,
+        "mandateSeasons": 2,
+        "archetype": "norte",
+        "specialty": "Big Six inglés, élite alemana y francesa",
+        "bio": "Despachos abiertos en los grandes proyectos de Premier League y Bundesliga."
+      },
+      {
+        "id": "ag_85_minutos",
+        "name": "Sofía Echeverría",
+        "tier": "85-89",
+        "minReputation": 69,
+        "mandateSeasons": 2,
+        "archetype": "minutos",
+        "specialty": "Proyecto deportivo alrededor del jugador",
+        "bio": "Exige protagonismo absoluto y encaje de sistema en clubes de máxima exigencia."
+      },
+      {
+        "id": "ag_85_comercial",
+        "name": "Jean-Luc Delacroix",
+        "tier": "85-89",
+        "minReputation": 74,
+        "mandateSeasons": 1,
+        "archetype": "comercial",
+        "specialty": "Marcas globales y destinos exóticos premium",
+        "bio": "Convierte tu nombre en franquicia global entre Europa, Arabia y América."
+      }
+    ],
+    "90+": [
+      {
+        "id": "ag_90_nacional",
+        "name": "Carlos Arévalo",
+        "tier": "90+",
+        "minReputation": 82,
+        "mandateSeasons": 2,
+        "archetype": "nacional",
+        "specialty": "Icono absoluto del campeonato nacional",
+        "bio": "Gestiona renovaciones históricas y liderazgo total en la cima del país."
+      },
+      {
+        "id": "ag_90_mediterraneo",
+        "name": "Alessandro Moretti",
+        "tier": "90+",
+        "minReputation": 84,
+        "mandateSeasons": 2,
+        "archetype": "mediterraneo",
+        "specialty": "Superpotencias de LaLiga y Serie A",
+        "bio": "Interlocutor directo de las directivas más laureadas del sur de Europa."
+      },
+      {
+        "id": "ag_90_norte",
+        "name": "Marcus Vance",
+        "tier": "90+",
+        "minReputation": 85,
+        "mandateSeasons": 2,
+        "archetype": "norte",
+        "specialty": "Traspasos récord en Premier, Bundesliga y París",
+        "bio": "Opera fichajes de talla mundial en los clubes de mayor presupuesto de Europa."
+      },
+      {
+        "id": "ag_90_minutos",
+        "name": "Elena Lindholm",
+        "tier": "90+",
+        "minReputation": 83,
+        "mandateSeasons": 2,
+        "archetype": "minutos",
+        "specialty": "Balón de Oro y eje táctico intocable",
+        "bio": "Blinda tu rol como piedra angular deportiva en candidatos a todo."
+      },
+      {
+        "id": "ag_90_comercial",
+        "name": "Julian Sterling",
+        "tier": "90+",
+        "minReputation": 86,
+        "mandateSeasons": 2,
+        "archetype": "comercial",
+        "specialty": "Imperio comercial y mercado global sin fronteras",
+        "bio": "Cierra megaacuerdos en cualquier liga del mundo maximizando impacto mediático."
+      }
+    ]
+  }
+}
