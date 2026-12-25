@@ -11927,7 +11927,7 @@ function renderPantheon(page) {
     </div></header>`;
 
   // ----- La fiche -----
-  const rec = s.player?.careerRecords;
+  const rec = state.resolvedCareerRecords || s.player?.careerRecords;
   const aliases = state.clubAliases || {};
   const recClubNames = (rec?.clubs || []).map((c) => aliases[String(c.clubRef)] || c.name).filter(Boolean);
   const clubsPlayed = [...new Set([...recClubNames, ...seasons.map((x) => x.club), club])];

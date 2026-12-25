@@ -168,11 +168,84 @@ function resolveHistory(state) {
   };
 }
 
+function aggregateTrackedClubs(state, aliases) {
+  const byKey = new Map();
+  const entries = Object.entries(state?.seasons || {})
+    .sort(([, a], [, b]) => {
+      const sCmp = String(a?.season || '').localeCompare(String(b?.season || ''));
+      if (sCmp !== 0) return sCmp;
+      return String(a?.lastGameDate || '').localeCompare(String(b?.lastGameDate || ''));
+    });
+
+  for (const [k, s] of entries) {
+    if (!s) continue;
+    const rawRef = k.includes('|') ? Number(k.split('|')[1]) : null;
+    const clubRef = Number.isFinite(rawRef) ? rawRef : null;
+    const name = (clubRef != null && aliases[String(clubRef)]) || s.club || null;
+    if (!name && clubRef == null) continue;
+    const mapKey = clubRef != null ? `ref:${clubRef}` : `name:${String(name).toLowerCase()}`;
+
+    const firstDate = s.log?.[0]?.date || s.lastGameDate || '';
+    const inferredYear = /^\d{4}/.test(firstDate)
+      ? Number(firstDate.slice(0, 4))
+      : (/^\d{4}/.test(String(s.season || '')) ? Number(String(s.season).slice(0, 4)) : null);
+    const inferredMonth = /^\d{4}-\d{2}/.test(firstDate) ? Number(firstDate.slice(5, 7)) : null;
+
+    const apps = Number(s.stats?.apps) || 0;
+    const goals = Number(s.stats?.goals) || 0;
+    const assists = Number(s.stats?.assists) || 0;
+    const avg = Number(s.stats?.avgRating);
+    const ratingSumX10 = apps > 0 && Number.isFinite(avg) ? Math.round(avg * apps * 10) : 0;
+
+    let acc = byKey.get(mapKey);
+    if (!acc) {
+      acc = {
+        clubRef,
+        name,
+        startYear: inferredYear,
+        startMonth: inferredMonth,
+        endMonth: null,
+        apps: 0,
+        goals: 0,
+        assists: 0,
+        ratingSumX10: 0,
+        avgRating: null,
+      };
+      byKey.set(mapKey, acc);
+    }
+    acc.apps += apps;
+    acc.goals += goals;
+    acc.assists += assists;
+    acc.ratingSumX10 += ratingSumX10;
+    acc.avgRating = acc.apps > 0 && acc.ratingSumX10 > 0 ? Math.round(acc.ratingSumX10 / acc.apps) / 10 : null;
+  }
+  return [...byKey.values()].filter((c) => c.apps > 0 || c.goals > 0 || c.assists > 0);
+}
+
+function sumRecordGroup(list) {
+  let apps = 0;
+  let goals = 0;
+  let assists = 0;
+  let ratingSumX10 = 0;
+  for (const r of list) {
+    apps += Number(r?.apps) || 0;
+    goals += Number(r?.goals) || 0;
+    assists += Number(r?.assists) || 0;
+    ratingSumX10 += Number(r?.ratingSumX10) || ((Number(r?.apps) || 0) * (Number(r?.avgRating) || 0) * 10);
+  }
+  return {
+    apps,
+    goals,
+    assists,
+    avgRating: apps > 0 && ratingSumX10 > 0 ? Math.round(ratingSumX10 / apps) / 10 : null,
+  };
+}
+
 function resolveCareerRecords(state) {
   const rec = state?.snapshot?.player?.careerRecords;
   if (!rec) return null;
   const aliases = state?.clubAliases || {};
-  const clubs = (rec.clubs || []).map((c) => ({
+  const baseClubs = (rec.clubs || []).map((c) => ({
     ...c,
     name: aliases[String(c.clubRef)] || c.name || null,
   }));
@@ -180,7 +253,59 @@ function resolveCareerRecords(state) {
     ...rec.international,
     name: aliases[String(rec.international.teamRef)] || rec.international.name || state?.snapshot?.nationalTeam?.name || null,
   } : null;
-  return { ...rec, clubs, international };
+
+  const trackedClubs = aggregateTrackedClubs(state, aliases);
+  const sameClub = (a, b) => (
+    (a?.clubRef != null && b?.clubRef != null && Number(a.clubRef) === Number(b.clubRef))
+    || (a?.name && b?.name && String(a.name).toLowerCase() === String(b.name).toLowerCase())
+  );
+  const missingClubs = trackedClubs.filter((tc) => !baseClubs.some((bc) => sameClub(bc, tc)));
+
+  // Cuando hubo un traspaso directo, el save puede acumular todo en el club previo en CLUB_REC:
+  // reconstruimos el desglose por club a partir de las temporadas archivadas (state.seasons).
+  if (!missingClubs.length) {
+    return { ...rec, clubs: baseClubs, international };
+  }
+
+  const trackedGoals = trackedClubs.reduce((s, c) => s + c.goals, 0);
+  const recGoals = Number(rec.clubTotals?.goals) || 0;
+  let clubs;
+  if ((trackedFromStart(state) || recGoals <= trackedGoals + 1) && baseClubs.length <= trackedClubs.length) {
+    clubs = trackedClubs.map((tc) => {
+      const match = baseClubs.find((bc) => sameClub(bc, tc));
+      return {
+        ...tc,
+        clubRef: match?.clubRef ?? tc.clubRef,
+        name: match?.name || tc.name,
+        startYear: match?.startYear ?? tc.startYear,
+        startMonth: match?.startMonth ?? tc.startMonth,
+        endMonth: match?.endMonth ?? tc.endMonth,
+      };
+    });
+  } else {
+    const absorbed = sumRecordGroup(missingClubs);
+    const absorbedRatingX10 = missingClubs.reduce((s, c) => s + (c.ratingSumX10 || 0), 0);
+    clubs = baseClubs.map((bc, idx) => {
+      if (idx !== baseClubs.length - 1) return bc;
+      const trk = trackedClubs.find((tc) => sameClub(tc, bc));
+      const apps = Math.max(trk?.apps || 0, (bc.apps || 0) - absorbed.apps);
+      const goals = Math.max(trk?.goals || 0, (bc.goals || 0) - absorbed.goals);
+      const assists = Math.max(trk?.assists || 0, (bc.assists || 0) - absorbed.assists);
+      const ratingSumX10 = Math.max(trk?.ratingSumX10 || 0, (bc.ratingSumX10 || 0) - absorbedRatingX10);
+      return {
+        ...bc,
+        apps,
+        goals,
+        assists,
+        ratingSumX10,
+        avgRating: apps > 0 && ratingSumX10 > 0 ? Math.round(ratingSumX10 / apps) / 10 : bc.avgRating,
+      };
+    }).concat(missingClubs);
+  }
+
+  const clubTotals = sumRecordGroup(clubs);
+  const combinedTotals = sumRecordGroup(international ? [...clubs, international] : clubs);
+  return { ...rec, clubs, international, clubTotals, combinedTotals };
 }
 
 // Pour les rédacteurs : le parcours avant le suivi, chaque saison archivée et les totaux.

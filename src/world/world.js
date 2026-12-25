@@ -172,6 +172,7 @@ function saveClubAlias({ store, clubRef, name }) {
       delete state.clubAliases[key];
     }
   }
+  state.resolvedCareerRecords = resolveCareerRecords(state);
   store.saveCareer(state);
   return state;
 }
@@ -624,7 +625,7 @@ const { factCheck } = require('../ai/factcheck');
 const { buildScores } = require('./scores');
 const { worldFootball, worldStories, worldDebate, worldDebates, worldBrief, potmSummary, worldTotw } = require('./worldFootball');
 const { processMedia, savedReplaysFacts } = require('./media');
-const { archiveSeason, reconcileSeasonLogsFromCareer, careerFacts } = require('./seasons');
+const { archiveSeason, reconcileSeasonLogsFromCareer, resolveCareerRecords, careerFacts } = require('./seasons');
 const { clubMap, detectTransfers, windowOpen } = require('./mercato');
 const { bindPromise, resolvePromises, openPromises } = require('./promises');
 const { mentionDirectory, findMentions, playerReaction, clubHandle, slugHandle } = require('./mentions');
@@ -1264,6 +1265,7 @@ function loadState(store) {
       store.saveCareer(state);
     }
   }
+  state.resolvedCareerRecords = resolveCareerRecords(state);
   return state;
 }
 
@@ -2356,6 +2358,7 @@ async function syncLiteInner({ store, settings, log = () => {}, t }) {
     gameDate: snapshot.gameDate,
     durations: clock.summary(),
   };
+  state.resolvedCareerRecords = resolveCareerRecords(state);
   store.saveCareer(state);
   const srcLabel = interests.source === 'ai' ? 'IA' : interests.source === 'ai+fallback' ? 'IA + respaldo' : 'estimación automática';
   log(`Mercado listo: ${interests.clubs.length} clubes (${srcLabel}).`);
@@ -4872,6 +4875,7 @@ function acceptTransferInterest({ store, settings, clubRef, mode = 'auto', offer
       : c
   ));
   state.transferInterest = decorateTransferInterests(state.transferInterest, state);
+  state.resolvedCareerRecords = resolveCareerRecords(state);
   store.saveCareer(state);
   return { state, interests: state.transferInterest, result };
 }
@@ -4907,6 +4911,7 @@ function repairTransferSchedule({ store, settings }) {
         dataDir: store?.dir || null,
       });
       try { refreshEmblems({ state, career: updatedCareer, settings, store }); } catch { /* opcional */ }
+      state.resolvedCareerRecords = resolveCareerRecords(state);
       store.saveCareer(state);
     } catch { /* non-fatal if snapshot refresh fails */ }
   }
