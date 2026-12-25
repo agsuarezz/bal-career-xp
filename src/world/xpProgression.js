@@ -356,8 +356,10 @@ function computeEarnedSummary(state, xp) {
   const matchEarned = matches.reduce((sum, m) => sum + m.xp.total, 0);
   const { bonuses: challengeBonusXp, penalties: challengePenaltyXp, net: challengeNetXp } = computeChallengeXpDelta(xp);
   const { bonuses: agentBonusXp, penalties: agentPenaltyXp, net: agentNetXp } = computeAgentXpDelta(xp);
-  const modeAdjustment = Number(xp.modeAdjustment) || 0;
-  const earned = Math.max(0, matchEarned + challengeNetXp + agentNetXp + modeAdjustment);
+  const modeAdjustmentRaw = Number(xp.modeAdjustment) || 0;
+  const rawEarnedUnrounded = matchEarned + challengeNetXp + agentNetXp + modeAdjustmentRaw;
+  const earned = Math.max(0, Math.round(rawEarnedUnrounded));
+  const modeAdjustment = Math.round(modeAdjustmentRaw);
   return {
     matches,
     matchEarned,
@@ -368,6 +370,8 @@ function computeEarnedSummary(state, xp) {
     agentPenaltyXp,
     agentNetXp,
     modeAdjustment,
+    modeAdjustmentRaw,
+    rawEarnedUnrounded,
     earned,
   };
 }
@@ -762,15 +766,17 @@ function setXpMode(state, rawMode) {
     return computeXpSummary(state);
   }
 
-  // Captura la XP disponible (sin contar la cola pendiente) antes de cambiar de modo:
-  // si el nuevo modo es más restrictivo, la reducción se aplica solo a esa XP disponible, nunca a earned - spent.
+  // Captura la XP disponible exacta antes de cambiar de modo y la convierte tomando Normal (x1) como base fija,
+  // de modo que cambiar entre Realista / Normal / Arcade sea simétrico y nunca pierda XP ni reste sobre lo gastado.
   const before = computeEarnedSummary(state, xp);
-  const budgetBefore = Math.max(0, before.earned - (Number(xp.spent) || 0));
+  const budgetBefore = Math.max(0, before.rawEarnedUnrounded - (Number(xp.spent) || 0));
   const prevMult = modeOf(prevMode).gainMult;
   const nextMult = modeOf(nextMode).gainMult;
-  if (nextMult < prevMult && budgetBefore > 0) {
-    const nextBudget = Math.round(budgetBefore * (nextMult / prevMult));
-    xp.modeAdjustment = (Number(xp.modeAdjustment) || 0) + (nextBudget - budgetBefore);
+  if (budgetBefore > 0 && prevMult > 0) {
+    const normalEquiv = budgetBefore / prevMult;
+    const nextBudget = normalEquiv * nextMult;
+    const nextAdj = (Number(xp.modeAdjustment) || 0) + (nextBudget - budgetBefore);
+    xp.modeAdjustment = Math.abs(nextAdj) < 1e-6 ? 0 : nextAdj;
   }
 
   xp.mode = nextMode;
