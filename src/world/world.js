@@ -29,7 +29,7 @@ const { applyFormArrow, formArrowLabelEs } = require('../save/formArrowWrite');
 const { FORM_ARROWS } = require('../save/playerProfile');
 const { acceptTransferInSave, repairClubScheduleInSave } = require('../save/transferAcceptWrite');
 const {
-  computeXpSummary, setXpMode, queueXpUpgrade, unqueueXpUpgrade, resetXpPending, commitXpPending,
+  computeXpSummary, lockPlayedMatchModes, setXpMode, queueXpUpgrade, unqueueXpUpgrade, resetXpPending, commitXpPending,
   queueSkillAdd, queueSkillRemove, unqueueSkill, resetSkillPending, setSkillCapMode, commitSkillPending,
 } = require('./xpProgression');
 const { analyzeTransferInterest, decorateTransferInterests, getTransferWindowStatus, listAllPlayableClubs } = require('./transferInterest');
@@ -1256,9 +1256,12 @@ function loadState(store) {
           if (state.transferInterest) {
             state.transferInterest = decorateTransferInterests(state.transferInterest, state);
           }
+          lockPlayedMatchModes(state);
           store.saveCareer(state);
         }
       } catch { /* sauvegarde ou jeu indisponible au chargement : réessayé à la prochaine synchro */ }
+    } else if (lockPlayedMatchModes(state) > 0) {
+      store.saveCareer(state);
     }
   }
   return state;
@@ -2248,6 +2251,7 @@ async function syncLiteInner({ store, settings, log = () => {}, t }) {
   state.syncedSnapshot = snapshot;
   archiveSeason(state, snapshot);
   reconcileSeasonLogsFromCareer(state, career, snapshot);
+  lockPlayedMatchModes(state);
 
   const kfSync = keyFixtures.syncKeyFixtures(state, snapshot, {
     careerMatches: career.matches || [],
@@ -2489,6 +2493,7 @@ async function syncInner({ store, settings, log, t }) {
   const seasonsBefore = Object.values(state.seasons || {}).map((s) => ({ club: s.club, stats: { ...s.stats } }));
   const seasonNews = archiveSeason(state, snapshot);
   reconcileSeasonLogsFromCareer(state, career, snapshot);
+  lockPlayedMatchModes(state);
   noteSeasonStart(state, snapshot);
   // Bilan de saison : le championnat vient de se terminer.
   let seasonReview = null;
@@ -4846,6 +4851,7 @@ function acceptTransferInterest({ store, settings, clubRef, mode = 'auto', offer
       state.syncedSnapshot = updatedSnapshot;
       archiveSeason(state, updatedSnapshot);
       reconcileSeasonLogsFromCareer(state, updatedCareer, updatedSnapshot);
+      lockPlayedMatchModes(state);
       try { refreshEmblems({ state, career: updatedCareer, settings, store }); } catch { /* opcional */ }
     } catch { /* si falla la relectura, al menos guardamos el resultado del fichaje */ }
   }
@@ -4892,6 +4898,7 @@ function repairTransferSchedule({ store, settings }) {
       state.syncedSnapshot = updatedSnapshot;
       archiveSeason(state, updatedSnapshot);
       reconcileSeasonLogsFromCareer(state, updatedCareer, updatedSnapshot);
+      lockPlayedMatchModes(state);
       keyFixtures.syncKeyFixtures(state, updatedSnapshot, {
         careerMatches: updatedCareer.matches || [],
         dataDir: store?.dir || null,

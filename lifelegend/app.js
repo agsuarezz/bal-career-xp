@@ -8166,10 +8166,12 @@ function xpProgressionCard(s) {
   const agBonus = Number(xp.agentBonusXp) || 0;
   const agPen = Number(xp.agentPenaltyXp) || 0;
   const agNet = Number(xp.agentNetXp) || (agBonus - agPen);
+  const modeAdj = Number(xp.modeAdjustment) || 0;
   const subParts = [];
   if (chBonus > 0) subParts.push(`+${fmtNum(chBonus)} retos`);
   if (chPen > 0) subParts.push(`−${fmtNum(chPen)} exigente`);
   if (agBonus > 0 || agPen > 0) subParts.push(`${agNet >= 0 ? '+' : '−'}${fmtNum(Math.abs(agNet))} agentes`);
+  if (modeAdj !== 0) subParts.push(`${modeAdj >= 0 ? '+' : '−'}${fmtNum(Math.abs(modeAdj))} cambio modo`);
 
   return scCard('Progresión XP · Mejorar atributos', `
     ${modeBarHtml}
@@ -8184,7 +8186,7 @@ function xpProgressionCard(s) {
     <div class="xp-grid">${famBlocks}</div>
     <details class="xp-details">
       <summary>Cómo se gana XP, escalado por media y últimos partidos</summary>
-      <p class="sc-fine"><strong>Modo activo (${esc(activeMode.label)}):</strong> Ganancia <b>${fmtMult(activeMode.gainMult)}×</b> · Coste de atributos y habilidades <b>${fmtMult(activeMode.costMult)}×</b>. Al cambiar de modo se recalculan los costes pendientes y el saldo compartido.</p>
+      <p class="sc-fine"><strong>Modo activo (${esc(activeMode.label)}):</strong> Ganancia <b>${fmtMult(activeMode.gainMult)}×</b> · Coste de atributos y habilidades <b>${fmtMult(activeMode.costMult)}×</b>. Al cambiar de modo se conserva la XP ya ganada y gastada; si pasas a uno más exigente, la restricción se aplica solo sobre tu XP disponible antes del cambio.</p>
       <p class="sc-fine"><strong>Ganancia base por partido:</strong> Titular +25 XP · Suplente +15 XP · Gol +50 XP (+40 hat-trick) · Asistencia +35 XP · Nota ≥ 6,0: +(nota − 5,5) × 30 XP · MVP +40 XP. Los partidos clave multiplican esta ganancia por ×2 (con nota ≥ 6,0).</p>
       ${chBonus > 0 || chPen > 0 ? `<p class="sc-fine"><strong>Retos:</strong> ${chBonus > 0 ? `+${fmtNum(chBonus)} XP por retos cumplidos` : ''}${chBonus > 0 && chPen > 0 ? ' · ' : ''}${chPen > 0 ? `−${fmtNum(chPen)} XP por modo exigente` : ''}.</p>` : ''}
       ${agBonus > 0 || agPen > 0 ? `<p class="sc-fine"><strong>Mercado y Representantes:</strong> ${agBonus > 0 ? `+${fmtNum(agBonus)} XP por operaciones validadas` : ''}${agBonus > 0 && agPen > 0 ? ' · ' : ''}${agPen > 0 ? `−${fmtNum(agPen)} XP por rupturas/vetos` : ''} (neto ${agNet >= 0 ? '+' : '−'}${fmtNum(Math.abs(agNet))} XP).</p>` : ''}
