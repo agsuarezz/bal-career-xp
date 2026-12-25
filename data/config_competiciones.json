@@ -1,0 +1,90 @@
+{
+  "default": {
+    "directPromotion": 3,
+    "playoffSpots": 0,
+    "relegation": 3
+  },
+  "competitions": {
+    "LaLiga 2": {
+      "directPromotion": 2,
+      "playoffSpots": 4,
+      "relegation": 4
+    },
+    "80": {
+      "directPromotion": 2,
+      "playoffSpots": 4,
+      "relegation": 4
+    },
+    "LaLiga": {
+      "directPromotion": 0,
+      "playoffSpots": 0,
+      "relegation": 3
+    },
+    "LaLiga Santander": {
+      "directPromotion": 0,
+      "playoffSpots": 0,
+      "relegation": 3
+    },
+    "Premier League": {
+      "directPromotion": 0,
+      "playoffSpots": 0,
+      "relegation": 3
+    },
+    "EFL Championship": {
+      "directPromotion": 2,
+      "playoffSpots": 4,
+      "relegation": 3
+    },
+    "Serie A TIM": {
+      "directPromotion": 0,
+      "playoffSpots": 0,
+      "relegation": 3
+    },
+    "Serie BKT": {
+      "directPromotion": 2,
+      "playoffSpots": 6,
+      "relegation": 4
+    },
+    "Bundesliga": {
+      "directPromotion": 0,
+      "playoffSpots": 0,
+      "relegation": 3
+    },
+    "Ligue 1": {
+      "directPromotion": 0,
+      "playoffSpots": 0,
+      "relegation": 3
+    },
+    "Ligue 1 Uber Eats": {
+      "directPromotion": 0,
+      "playoffSpots": 0,
+      "relegation": 3
+    },
+    "Ligue 2 BKT": {
+      "directPromotion": 2,
+      "playoffSpots": 3,
+      "relegation": 3
+    }
+  },
+  "rivalries": [
+    { "name": "Derbi Asturiano", "clubA": "Sporting Gijón", "clubB": "Real Oviedo" },
+    { "name": "El Clásico", "clubA": "Real Madrid", "clubB": "Barcelona" },
+    { "name": "Derbi Madrileño", "clubA": "Real Madrid", "clubB": "Atlético Madrid" },
+    { "name": "El Gran Derbi", "clubA": "Sevilla", "clubB": "Real Betis" },
+    { "name": "Derbi Vasco", "clubA": "Athletic Club", "clubB": "Real Sociedad" },
+    { "name": "Derbi Barcelonés", "clubA": "Barcelona", "clubB": "Espanyol" },
+    { "name": "Derbi Gallego", "clubA": "Celta de Vigo", "clubB": "Deportivo La Coruña" },
+    { "name": "Derbi Valenciano", "clubA": "Valencia", "clubB": "Levante" },
+    { "name": "North West Derby", "clubA": "Liverpool", "clubB": "Manchester United" },
+    { "name": "North London Derby", "clubA": "Arsenal", "clubB": "Tottenham" },
+    { "name": "Manchester Derby", "clubA": "Manchester City", "clubB": "Manchester United" },
+    { "name": "Derby della Madonnina", "clubA": "AC Milan", "clubB": "Inter" }
+  ],
+  "rules": {
+    "tableGapPts": 3,
+    "tableGapPos": 2,
+    "finalStretchRounds": 6,
+    "keyMultiplier": 2,
+    "minRatingForMultiplier": 6.0
+  }
+}

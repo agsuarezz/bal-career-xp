@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { listCpk, readCpkEntry, unwrapWesys } = require('./cpk');
 const { decryptSave } = require('./pesCrypt');
+const { POSITIONS } = require('./playerProfile');
 
 const PESDB = 'common/etc/pesdb/';
 const PLAYER_STRIDE = 312;      // fiche joueur : id u32 à +0, nom affiché à +0xF3 (61 octets)
@@ -18,6 +19,91 @@ const ASSIGN_STRIDE = 16;       // affectation : joueur u32 à +4, équipe u32 �
 const EDIT_COUNT = 96;
 const EDIT_FIRST = 0x7C;
 const EDIT_STRIDE = 0x138;
+
+// Mapa exacto de las 25 capacidades de Player.bin (6 bits + 40, LSB-first, en el registro de 312 bytes).
+const PBIN_ABILITY_BITS = [
+  ['placeKicking', 186],
+  ['lowPass', 199],
+  ['gkClearing', 205],
+  ['defensiveAwareness', 211],
+  ['ballControl', 217],
+  ['heading', 224],
+  ['jump', 230],
+  ['gkReach', 236],
+  ['speed', 242],
+  ['ballWinning', 248],
+  ['gkReflexes', 256],
+  ['gkCatching', 262],
+  ['curl', 268],
+  ['stamina', 274],
+  ['acceleration', 280],
+  ['dribbling', 288],
+  ['kickingPower', 294],
+  ['gkAwareness', 300],
+  ['finishing', 306],
+  ['balance', 312],
+  ['aggression', 320],
+  ['physicalContact', 326],
+  ['offensiveAwareness', 332],
+  ['loftedPass', 338],
+  ['tightPossession', 352],
+];
+
+const FL27_POS_WEIGHTS = {
+  GB: { gkAwareness: 0.22, gkCatching: 0.18, gkClearing: 0.14, gkReflexes: 0.22, gkReach: 0.14, jump: 0.05, physicalContact: 0.05 },
+  DC: { defensiveAwareness: 0.25, ballWinning: 0.24, physicalContact: 0.15, heading: 0.14, jump: 0.08, speed: 0.07, aggression: 0.04, lowPass: 0.03 },
+  DG: { speed: 0.15, acceleration: 0.13, stamina: 0.14, defensiveAwareness: 0.14, ballWinning: 0.14, lowPass: 0.10, loftedPass: 0.10, ballControl: 0.05, dribbling: 0.05 },
+  DD: { speed: 0.15, acceleration: 0.13, stamina: 0.14, defensiveAwareness: 0.14, ballWinning: 0.14, lowPass: 0.10, loftedPass: 0.10, ballControl: 0.05, dribbling: 0.05 },
+  MDC: { defensiveAwareness: 0.19, ballWinning: 0.19, lowPass: 0.16, ballControl: 0.12, physicalContact: 0.10, stamina: 0.10, loftedPass: 0.08, aggression: 0.06 },
+  MC: { lowPass: 0.20, ballControl: 0.17, tightPossession: 0.13, loftedPass: 0.12, stamina: 0.11, dribbling: 0.09, offensiveAwareness: 0.07, defensiveAwareness: 0.06, ballWinning: 0.05 },
+  MG: { speed: 0.16, acceleration: 0.15, dribbling: 0.15, ballControl: 0.14, loftedPass: 0.13, lowPass: 0.10, stamina: 0.10, offensiveAwareness: 0.07 },
+  MD: { speed: 0.16, acceleration: 0.15, dribbling: 0.15, ballControl: 0.14, loftedPass: 0.13, lowPass: 0.10, stamina: 0.10, offensiveAwareness: 0.07 },
+  MOC: { ballControl: 0.19, lowPass: 0.18, dribbling: 0.15, tightPossession: 0.14, offensiveAwareness: 0.12, finishing: 0.09, loftedPass: 0.07, acceleration: 0.06 },
+  AG: { speed: 0.17, acceleration: 0.16, dribbling: 0.17, ballControl: 0.14, finishing: 0.12, offensiveAwareness: 0.10, tightPossession: 0.08, loftedPass: 0.06 },
+  AD: { speed: 0.17, acceleration: 0.16, dribbling: 0.17, ballControl: 0.14, finishing: 0.12, offensiveAwareness: 0.10, tightPossession: 0.08, loftedPass: 0.06 },
+  SA: { offensiveAwareness: 0.18, finishing: 0.17, ballControl: 0.15, dribbling: 0.14, lowPass: 0.11, acceleration: 0.10, speed: 0.08, kickingPower: 0.07 },
+  AC: { offensiveAwareness: 0.19, finishing: 0.22, kickingPower: 0.11, heading: 0.09, ballControl: 0.10, dribbling: 0.07, speed: 0.07, acceleration: 0.07, physicalContact: 0.05, jump: 0.03 },
+};
+
+const FL27_OVR_CURVES = {
+  GB:  [1.55, -50.2],
+  DC:  [1.62, -52.2],
+  DG:  [1.65, -51.7],
+  DD:  [1.65, -51.7],
+  MDC: [1.60, -48.7],
+  MC:  [1.62, -49.7],
+  MG:  [1.60, -50.7],
+  MD:  [1.60, -50.7],
+  MOC: [1.58, -47.7],
+  AG:  [1.58, -48.2],
+  AD:  [1.58, -48.2],
+  SA:  [1.36, -35.2],
+  AC:  [1.70, -54.7],
+};
+
+function readBitsLE(buf, recOff, bitOff, len) {
+  const byteOff = recOff + (bitOff >> 3);
+  if (byteOff + 4 > buf.length) return 0;
+  return (buf.readUInt32LE(byteOff) >>> (bitOff & 7)) & ((1 << len) - 1);
+}
+
+function estimateFl27Overall(abilities, pos = 'AC') {
+  if (!abilities) return 70;
+  const weights = FL27_POS_WEIGHTS[pos] || FL27_POS_WEIGHTS.AC;
+  let sum = 0;
+  let totalW = 0;
+  for (const [k, w] of Object.entries(weights)) {
+    const v = Number(abilities[k]);
+    if (Number.isFinite(v)) {
+      sum += v * w;
+      totalW += w;
+    }
+  }
+  if (!totalW) return 70;
+  const avg = sum / totalW;
+  const [slope, intercept] = FL27_OVR_CURVES[pos] || FL27_OVR_CURVES.AC;
+  return Math.max(40, Math.min(99, Math.round(slope * avg + intercept)));
+}
 
 function steamLibraries() {
   const roots = ['C:\\Program Files (x86)\\Steam', 'C:\\Program Files\\Steam'];
@@ -111,18 +197,27 @@ const cstr = (buf, offset, len) => {
 };
 
 function parsePlayerBin(d) {
-  const names = new Map(), positions = new Map(), nationalities = new Map();
-  if (!d) return { names, positions, nationalities };
-  for (let o = PLAYER_FIRST; o + NAME_OFFSET + 61 <= d.length; o += PLAYER_STRIDE) {
+  const names = new Map(), positions = new Map(), nationalities = new Map(), ages = new Map(), ovrs = new Map();
+  if (!d) return { names, positions, nationalities, ages, ovrs };
+  for (let o = PLAYER_FIRST; o + PLAYER_STRIDE <= d.length; o += PLAYER_STRIDE) {
     const id = d.readUInt32LE(o);
     if (!id) continue;
     const name = cstr(d, o + NAME_OFFSET, 61) || cstr(d, o + NAME_ALT_OFFSET, 61);
     if (name) names.set(id, name);
-    positions.set(id, (d[o + POSITION_BYTE] >> 2) & 0xF);
+    const posCode = (d[o + POSITION_BYTE] >> 2) & 0xF;
+    positions.set(id, posCode);
     const nat = (d.readUInt16LE(o + NATIONALITY_OFFSET) >> 1) & 0x1FF;
     if (nat) nationalities.set(id, nat);
+    const age = 15 + readBitsLE(d, o, 344, 5);
+    if (age >= 15 && age <= 50) ages.set(id, age);
+    const abilities = {};
+    for (const [k, bit] of PBIN_ABILITY_BITS) {
+      abilities[k] = 40 + readBitsLE(d, o, bit, 6);
+    }
+    const posLabel = POSITIONS[posCode] || 'AC';
+    ovrs.set(id, estimateFl27Overall(abilities, posLabel));
   }
-  return { names, positions, nationalities };
+  return { names, positions, nationalities, ages, ovrs };
 }
 
 function parseEditPlayers(data) {
@@ -156,6 +251,8 @@ function mergeEditPlayers(db, edits = []) {
   const names = new Map(db?.names || []);
   const positions = new Map(db?.positions || []);
   const nationalities = new Map(db?.nationalities || []);
+  const ages = new Map(db?.ages || []);
+  const ovrs = new Map(db?.ovrs || []);
   const teams = db?.teams || new Map();
   for (const e of edits || []) {
     if (!e || !e.id) continue;
@@ -163,7 +260,43 @@ function mergeEditPlayers(db, edits = []) {
     if (e.position != null && e.position >= 0 && e.position <= 12) positions.set(e.id, e.position);
     if (e.nationality > 0) nationalities.set(e.id, e.nationality);
   }
-  return { source: db?.source || (edits?.length ? 'EDIT00000000' : null), names, positions, nationalities, teams };
+  return { source: db?.source || (edits?.length ? 'EDIT00000000' : null), names, positions, nationalities, ages, ovrs, teams };
+}
+
+function computeClubStrengthFromDb(team, db, { userPlayerId = null, userOvr = null } = {}) {
+  const roster = Array.isArray(team?.roster) ? team.roster : [];
+  const xi = Array.isArray(team?.startingXiIds) ? team.startingXiIds.slice(0, 11) : [];
+  const ovrMap = db?.ovrs;
+  const hasValidUserOvr = userOvr != null && userOvr !== '' && Number.isFinite(Number(userOvr)) && Number(userOvr) >= 40;
+  const resolveOvr = (pid) => {
+    if (userPlayerId != null && Number(pid) === Number(userPlayerId) && hasValidUserOvr) {
+      return Math.max(40, Math.min(99, Math.round(Number(userOvr))));
+    }
+    const v = ovrMap instanceof Map ? ovrMap.get(pid) : null;
+    return Number.isFinite(v) ? v : null;
+  };
+
+  const xiOvrs = xi.map(resolveOvr).filter((v) => v != null);
+  const rosterOvrs = roster.map(resolveOvr).filter((v) => v != null);
+  let usedXi = xiOvrs;
+  let xiTotal = xi.length || 11;
+  if (usedXi.length < 6 && rosterOvrs.length > 0) {
+    usedXi = [...rosterOvrs].sort((a, b) => b - a).slice(0, 11);
+    xiTotal = Math.min(11, roster.length || 11);
+  }
+  const round2 = (n) => Math.round(n * 100) / 100;
+  const avg = (arr) => arr.reduce((s, x) => s + x, 0) / arr.length;
+  const mediaXI = usedXi.length >= 6 ? round2(avg(usedXi)) : (usedXi.length > 0 ? round2(avg(usedXi)) : null);
+  const mediaGlobal = rosterOvrs.length > 0 ? round2(avg(rosterOvrs)) : mediaXI;
+  return {
+    mediaXI,
+    mediaGlobal,
+    xiResolved: usedXi.length,
+    xiTotal,
+    rosterResolved: rosterOvrs.length,
+    rosterTotal: roster.length,
+    source: usedXi.length >= 6 ? 'Player.bin' : null,
+  };
 }
 
 let cached = null;
@@ -178,7 +311,7 @@ function loadGameDb(gameDir) {
   const assignFile = findDbFile(gameDir, 'PlayerAssignment.bin', cpkCache);
   if (!playerFile) return null;
 
-  const { names, positions, nationalities } = parsePlayerBin(playerFile.data);
+  const { names, positions, nationalities, ages, ovrs } = parsePlayerBin(playerFile.data);
   const teams = new Map();
   if (assignFile) {
     const a = assignFile.data;
@@ -188,7 +321,7 @@ function loadGameDb(gameDir) {
       teams.get(team).add(player);
     }
   }
-  const db = { source: playerFile.source, names, positions, nationalities, teams };
+  const db = { source: playerFile.source, names, positions, nationalities, ages, ovrs, teams };
   cached = { gameDir, stamp, db };
   return db;
 }
@@ -219,4 +352,4 @@ function matchRate(career, db) {
   return total ? ok / total : 0;
 }
 
-module.exports = { detectGameFolders, isGameDir, loadGameDb, loadDbTable, matchRate, siderRoots, parsePlayerBin, parseEditPlayers, loadEditPlayers, mergeEditPlayers };
+module.exports = { detectGameFolders, isGameDir, loadGameDb, loadDbTable, matchRate, siderRoots, parsePlayerBin, parseEditPlayers, loadEditPlayers, mergeEditPlayers, estimateFl27Overall, computeClubStrengthFromDb, PBIN_ABILITY_BITS };

@@ -1,0 +1,30 @@
+{
+  "escalaNotaEquipo": [
+    { "minMedia": 0, "maxMedia": 65.99, "minNota": 20, "maxNota": 32 },
+    { "minMedia": 66, "maxMedia": 70, "minNota": 35, "maxNota": 50 },
+    { "minMedia": 71, "maxMedia": 74, "minNota": 52, "maxNota": 65 },
+    { "minMedia": 75, "maxMedia": 78, "minNota": 67, "maxNota": 80 },
+    { "minMedia": 79, "maxMedia": 82, "minNota": 82, "maxNota": 90 },
+    { "minMedia": 83, "maxMedia": 99, "minNota": 92, "maxNota": 100 }
+  ],
+  "escaparateLigaTop5": {
+    "enabled": true,
+    "maxBonus": 4
+  },
+  "roleThresholds": {
+    "starterDiff": -2,
+    "rotationMinDiff": -5
+  },
+  "fallbackByLeagueTier": {
+    "top5_elite": 82.0,
+    "top5_mid": 75.5,
+    "top5_low": 72.0,
+    "top5_tier2": 68.5,
+    "bridge_high": 73.5,
+    "bridge_mid": 70.5,
+    "secondary_exotic": 70.0,
+    "americas_top": 71.5,
+    "americas_tier2": 66.5
+  },
+  "clubs": {}
+}

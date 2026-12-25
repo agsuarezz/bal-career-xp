@@ -17,6 +17,8 @@ const DEFAULT_SETTINGS = {
   influenceWrites: false, // écrire dans la sauvegarde les décisions obtenues par l'influence : formation, transferts (expérimental)
   lifeSaveEffects: false, // écrire les effets Ma vie (forme, confiance coach) dans la sauvegarde (expérimental)
   allowMainMenuSave: false, // permitir aplicar atributos/skills/fichajes con FL27 abierto en el menú principal (NO con BAL cargado)
+  aiKeyChallengeNarrative: true, // Narrativa IA en retos y partidos clave
+  strictChallengeMode: false, // Modo exigente: penaliza XP y relación con el técnico al fallar retos
   calendarMode: 'basic', // 'basic' (synchro directe) ou 'full' (calendrier jour par jour sans spoiler)
   sponsorMode: 'realistic', // 'realistic' (offres, enchères, exclusivités) ou 'custom' (édition manuelle)
   eventMode: 'realistic', // 'realistic' (anniversaires, vie quotidienne, décisions) ou 'games_only' (matchs seulement)
@@ -170,4 +172,4 @@ class Store {
   }
 }
 
-module.exports = { Store };
+module.exports = { Store, DEFAULT_SETTINGS };

@@ -7,7 +7,7 @@ const path = require('path');
 const { readCareer, competitionMatches } = require('../save/blReader');
 const { detectGameFolders, loadGameDb, loadEditPlayers, mergeEditPlayers, matchRate } = require('../save/gameDb');
 const { buildSnapshot, diffSnapshots, hasNews, sameMatch } = require('./snapshot');
-const { complete: completeRaw, transcribe, parseJson, isDailyQuota } = require('../ai/providers');
+const { complete: completeRaw, transcribe, parseJson, isDailyQuota, providerNeedsKey } = require('../ai/providers');
 const { normalizePrivacy, buildPrivacyMap, maskText, unmaskText, previewMasked } = require('../ai/privacyShield');
 const { normalizePersona, normalizeDob, personaFacts } = require('./persona');
 const { ASSET_CATALOG, estimateStartProfile, ensureLifeHub, calibrateLifeHub: applyCalibration, lifeHubTick, buyAsset, sellAsset, addSponsor, updateSponsor, removeSponsor, answerSponsorOffer, answerBiddingWar, answerOneTimeDeal, completeObligation, rescheduleObligation, performAction, answerDilemma, lifeHubFacts, clearPendingSaveEffects } = require('./lifeHub');
@@ -27,7 +27,7 @@ const { applyAbilityUpgrades } = require('../save/abilityWrite');
 const { applySkillChanges } = require('../save/skillWrite');
 const { applyFormArrow, formArrowLabelEs } = require('../save/formArrowWrite');
 const { FORM_ARROWS } = require('../save/playerProfile');
-const { acceptTransferInSave } = require('../save/transferAcceptWrite');
+const { acceptTransferInSave, repairClubScheduleInSave } = require('../save/transferAcceptWrite');
 const {
   computeXpSummary, setXpMode, queueXpUpgrade, unqueueXpUpgrade, resetXpPending, commitXpPending,
   queueSkillAdd, queueSkillRemove, unqueueSkill, resetSkillPending, setSkillCapMode, commitSkillPending,
@@ -50,6 +50,20 @@ const {
 } = require('./narrativeMemory');
 const { tickDramaArcs, dramaFacts, spotlightLevel } = require('./dramaEngine');
 const { runProceduralDailyPulse, runHybridAiDailyPulse } = require('./dailyPulse');
+const keyFixtures = require('./keyFixtures');
+const challenges = require('./challenges');
+const {
+  loadClubLevelsConfig,
+  saveClubLevelsConfig,
+  syncMercadoAgentes,
+  getMercadoAgentesView,
+  setMercadoOvrConfig,
+  signAgent,
+  renewAgent,
+  generateShortlist,
+  validateFl27Offer,
+  applyOfferDecision,
+} = require('./mercado_agentes');
 
 function privacyMapFor(state, settings) {
   const pending = settings?.pendingBio?.savePath === settings?.savePath ? settings.pendingBio : null;
@@ -2225,6 +2239,27 @@ async function syncLiteInner({ store, settings, log = () => {}, t }) {
   state.syncedSnapshot = snapshot;
   archiveSeason(state, snapshot);
 
+  const kfSync = keyFixtures.syncKeyFixtures(state, snapshot, {
+    careerMatches: career.matches || [],
+    dataDir: store?.dir || null,
+  });
+  if (kfSync.newlyLocked?.length) {
+    log(`Partidos clave detectados (${kfSync.newlyLocked.length}): ${kfSync.newlyLocked.map((k) => `${k.home} vs ${k.away} [${k.reasons.join(', ')}]`).join(' · ')}.`);
+  }
+  const chSync = challenges.syncChallenges(state, snapshot, settings, {
+    dataDir: store?.dir || null,
+  });
+  if (chSync.newlyCompleted?.length) {
+    log(`Retos cumplidos (${chSync.newlyCompleted.length}): ${chSync.newlyCompleted.map((c) => `${c.title} (+${c.xpDelta} XP)`).join(' · ')}.`);
+  }
+  if (chSync.newlyFailed?.length) {
+    log(`Retos fallados (${chSync.newlyFailed.length}): ${chSync.newlyFailed.map((c) => c.title).join(' · ')}.`);
+  }
+  const maView = syncMercadoAgentes(state, snapshot, career, {
+    dataDir: store?.dir || null,
+    db,
+  });
+
   // Premios de liga calculados localmente sobre las notas del save (0 llamadas IA, instantáneo) para Panthéon.
   if (snapshot.league?.id != null) {
     try {
@@ -2265,6 +2300,27 @@ async function syncLiteInner({ store, settings, log = () => {}, t }) {
   // Única llamada IA ligera de toda la sincronización: análisis de interés de clubes reales.
   t.step(1);
   const apiKey = store.getKey?.(settings.provider) || '';
+  await generateKeyChallengeNarratives({
+    state,
+    snapshot,
+    settings,
+    apiKey,
+    newlyLockedMajor: kfSync.newlyLockedMajor,
+    newlyCompleted: chSync.newlyCompleted,
+    newlyFailed: chSync.newlyFailed,
+    log,
+  });
+  if (maView?.deadlineDay?.isDeadlineDay) {
+    await generateMercadoNarrative({
+      state,
+      snapshot,
+      settings,
+      apiKey,
+      eventType: 'deadline',
+      deadlineDay: maView.deadlineDay,
+      log,
+    });
+  }
   const interests = await analyzeTransferInterest({
     career,
     snapshot,
@@ -4398,14 +4454,17 @@ const calendarRemoveEvent = ({ store, id }) => withCareer(store, (state) => {
   removeCustomCalendarEvent(state, id);
 });
 
-function applyLifeSaveEffects({ store, settings }) {
-  if (!settings?.lifeSaveEffects) throw new Error('Les effets Ma vie sur la sauvegarde sont désactivés : active-les dans les réglages.');
+function applyLifeSaveEffects({ store, settings, force = false }) {
   const state = store.activeCareer();
   if (!state || !state.snapshot) throw new Error('Synchronise ta sauvegarde une première fois.');
-  if (!settings.savePath) throw new Error('Aucune sauvegarde choisie.');
+  if (!settings?.savePath) throw new Error('Aucune sauvegarde choisie.');
   const pending = state.lifeHub?.pendingSaveEffects;
   if (!pending || (!pending.affectionDelta && !pending.formArrowDelta)) {
     throw new Error('Aucun changement à écrire dans la sauvegarde.');
+  }
+  const hasChallengeEffect = (pending.reasons || []).some((r) => /^Reto (cumplido|fallado):/i.test(String(r)));
+  if (!settings?.lifeSaveEffects && !force && !hasChallengeEffect) {
+    throw new Error('Les effets Ma vie sur la sauvegarde sont désactivés : active-les dans les réglages.');
   }
   const career = readSave(settings.savePath);
   if (career.player.id !== state.snapshot.player.id) {
@@ -4755,12 +4814,13 @@ function acceptTransferInterest({ store, settings, clubRef, mode = 'auto', offer
   }
 
   const backupDir = path.join(store.dir, 'careers', state.careerId, 'backups');
+  const effectiveMode = mode === 'offer' ? 'offer' : (transferMode === 'arcade' ? 'direct' : mode);
   const result = acceptTransferInSave({
     savePath: settings.savePath,
     backupDir,
     playerId: state.snapshot.player.id,
     toRef: targetRef,
-    mode,
+    mode: effectiveMode,
     offerId,
     allowGameOpen: Boolean(settings?.allowMainMenuSave),
   });
@@ -4796,6 +4856,41 @@ function acceptTransferInterest({ store, settings, clubRef, mode = 'auto', offer
   state.transferInterest = decorateTransferInterests(state.transferInterest, state);
   store.saveCareer(state);
   return { state, interests: state.transferInterest, result };
+}
+
+function repairTransferSchedule({ store, settings }) {
+  if (!settings?.savePath) throw new Error('No hay ninguna partida seleccionada en los ajustes.');
+  const state = store.activeCareer();
+  const backupDir = state?.careerId
+    ? path.join(store.dir, 'careers', state.careerId, 'backups')
+    : path.join(store.dir, 'backups');
+  const playerId = state?.snapshot?.player?.id ?? null;
+  const result = repairClubScheduleInSave({
+    savePath: settings.savePath,
+    backupDir,
+    playerId,
+    allowGameOpen: Boolean(settings?.allowMainMenuSave),
+  });
+  if (state && state.snapshot) {
+    try {
+      const updatedCareer = readSave(settings.savePath);
+      const db = playerDb(updatedCareer, settings, () => {});
+      const updatedSnapshot = buildSnapshot(updatedCareer, db || null);
+      state.snapshot = updatedSnapshot;
+      state.syncedSnapshot = updatedSnapshot;
+      archiveSeason(state, updatedSnapshot);
+      keyFixtures.syncKeyFixtures(state, updatedSnapshot, {
+        careerMatches: updatedCareer.matches || [],
+        dataDir: store?.dir || null,
+      });
+      challenges.syncChallenges(state, updatedSnapshot, settings, {
+        dataDir: store?.dir || null,
+      });
+      try { refreshEmblems({ state, career: updatedCareer, settings, store }); } catch { /* opcional */ }
+      store.saveCareer(state);
+    } catch { /* non-fatal if snapshot refresh fails */ }
+  }
+  return { ok: true, result, state };
 }
 
 // Page profil de Kop, modifiable : textes, couleur de bannière, badge, photo et bannière.
@@ -5036,4 +5131,594 @@ Rules:
   };
 }
 
-module.exports = { getTransferInterests, setTransferMode, listTransferClubs, refreshTransferInterests, acceptTransferInterest, getXpProgression, xpSetMode, xpQueue, xpUnqueue, xpReset, xpApply, xpSkillAdd, xpSkillRemove, xpSkillUnqueue, xpSkillReset, xpSkillCap, xpSkillApply, formArrowSet, formArrowApply, startLifeInterview, submitLifeInterview, answerLifeMediaOffer, diffBio, addHooks, getNarrativeMemory, dismissNarrativeArc, clearNarrativeQuestions, savePrivacy, savePersona, updateAgent, generateBackstory, saveSquadBirthdays, resetCareer, saveNationalPaper, saveClubAlias, saveLifeEvents, calibrateCareerLifeHub, buyLifeAsset, sellLifeAsset, getSponsorCatalog, addLifeSponsor, updateLifeSponsor, removeLifeSponsor, answerLifeSponsorOffer, answerLifeBiddingWar, answerLifeOneTimeDeal, completeLifeObligation, rescheduleLifeObligation, doLifeAction, answerLifeDilemma, setLifeMedia, ensureLifeHub, calendarAdvance, getCalendarAgenda, resolveLifeCalendarDecision, flipCalendarBirthdayShift, scheduleCalendarActivity, runDailyAiPulse, calendarSetMode, calendarAddEvent, calendarRemoveEvent, applyLifeSaveEffects, dismissLifeSaveEffects, noteKeyMemory, privacyMapFor, previewMasked, getAiAuditLog, conductApply, pollOptions, pollPercents, bigEdition, pressPanel, emitInterviewSilenceReactions, transcribeDictation, chatFacts, kopInteractionFacts, pressFacts, mailReplyFacts, gameDirFor, loadScores, addEditionPosts, writeDiscussions, writeTransversale, transversaleDesk, transversaleFacts, pressMoments, transversalePlan, articleProblems, loadState, refreshEmblems, followAccount, updateProfile, PROFILE_COLORS, sync, post, likePost, repostPost, replyToPost, replyMail, sendDm, sendHuddle, readHuddle, newCareerInfo, factsFor, refreshMedia, openPress, submitPress, skipPress, alteredQuotes, mentionDirectory, setAgentStance, setTransferRequest, redirectOffer, transversaleBrief, influenceView, influenceSearch, influenceRequest, influenceApply };
+function fallbackKeyChallengeHeadline(ev, snapshot, lang = 'es') {
+  const club = snapshot?.club?.name || '';
+  const opp = ev.type === 'major_fixture'
+    ? (ev.data.home === club ? ev.data.away : ev.data.home) || ev.data.away || ev.data.home || ''
+    : '';
+  const reasons = Array.isArray(ev.data?.reasons) ? ev.data.reasons.join(' · ') : '';
+  const title = ev.data?.title || '';
+  const xpDelta = Number(ev.data?.xpDelta) || 0;
+
+  if (lang === 'en') {
+    if (ev.type === 'major_fixture') {
+      return `Key clash ahead vs ${opp}${reasons ? ` (${reasons})` : ''}: big-match spotlight and XP x2 on the line.`;
+    }
+    if (ev.type === 'challenge_completed') {
+      return `Challenge completed (${title}): the manager backs your commitment (+${xpDelta} XP).`;
+    }
+    return `Challenge missed (${title}): time to bounce back on the pitch.`;
+  }
+  if (lang === 'fr') {
+    if (ev.type === 'major_fixture') {
+      return `Grand rendez-vous face à ${opp}${reasons ? ` (${reasons})` : ''} : match clé avec XP x2.`;
+    }
+    if (ev.type === 'challenge_completed') {
+      return `Défi réussi (${title}) : le coach salue ton implication (+${xpDelta} XP).`;
+    }
+    return `Défi manqué (${title}) : il faudra réagir au prochain match.`;
+  }
+  if (lang === 'pt') {
+    if (ev.type === 'major_fixture') {
+      return `Grande jogo à vista contra ${opp}${reasons ? ` (${reasons})` : ''}: duelo-chave com XP x2.`;
+    }
+    if (ev.type === 'challenge_completed') {
+      return `Desafio concluído (${title}): o treinador valoriza o esforço (+${xpDelta} XP).`;
+    }
+    return `Desafio não cumprido (${title}): hora de responder no próximo jogo.`;
+  }
+  if (lang === 'it') {
+    if (ev.type === 'major_fixture') {
+      return `Sfida chiave all’orizzonte contro ${opp}${reasons ? ` (${reasons})` : ''}: riflettori accesi e XP x2.`;
+    }
+    if (ev.type === 'challenge_completed') {
+      return `Sfida completata (${title}): il mister apprezza la dedizione (+${xpDelta} XP).`;
+    }
+    return `Sfida fallita (${title}): serve una reazione nella prossima gara.`;
+  }
+  if (lang === 'de') {
+    if (ev.type === 'major_fixture') {
+      return `Schlüsselspiel gegen ${opp}${reasons ? ` (${reasons})` : ''}: Top-Fokus und XP x2.`;
+    }
+    if (ev.type === 'challenge_completed') {
+      return `Aufgabe erfüllt (${title}): Der Trainer honoriert den Einsatz (+${xpDelta} XP).`;
+    }
+    return `Aufgabe verpasst (${title}): Zeit für eine Reaktion im nächsten Spiel.`;
+  }
+  if (ev.type === 'major_fixture') {
+    return `Cita marcada en rojo ante ${opp}${reasons ? ` (${reasons})` : ''}: partido clave con XP x2 en juego.`;
+  }
+  if (ev.type === 'challenge_completed') {
+    return `Reto cumplido (${title}): el míster valora tu entrega y sumas +${xpDelta} XP.`;
+  }
+  return `Reto no superado (${title}): toca pasar página y responder en el próximo partido.`;
+}
+
+async function generateKeyChallengeNarratives({
+  state,
+  snapshot,
+  settings = {},
+  apiKey = '',
+  newlyLockedMajor = [],
+  newlyCompleted = [],
+  newlyFailed = [],
+  log = () => {},
+} = {}) {
+  if (!state || settings?.aiKeyChallengeNarrative === false) return { usedAi: false, count: 0 };
+  state.keyChallengeNarratives ||= {};
+
+  const events = [];
+  for (const kf of newlyLockedMajor || []) {
+    if (!kf?.id) continue;
+    const eventId = `kf:${kf.id}`;
+    if (kf.headline || state.keyChallengeNarratives[eventId]) continue;
+    events.push({
+      eventId,
+      type: 'major_fixture',
+      ref: kf,
+      data: {
+        date: kf.date,
+        home: kf.home,
+        away: kf.away,
+        competition: kf.competition,
+        reasons: kf.reasons,
+      },
+    });
+  }
+  for (const ch of newlyCompleted || []) {
+    if (!ch?.id) continue;
+    const eventId = `ch:completed:${ch.id}`;
+    if (ch.headline || state.keyChallengeNarratives[eventId]) continue;
+    events.push({
+      eventId,
+      type: 'challenge_completed',
+      ref: ch,
+      data: {
+        id: ch.id,
+        scope: ch.scope,
+        title: ch.title,
+        description: ch.description,
+        xpDelta: ch.xpDelta,
+      },
+    });
+  }
+  for (const ch of newlyFailed || []) {
+    if (!ch?.id) continue;
+    const eventId = `ch:failed:${ch.id}`;
+    if (ch.headline || state.keyChallengeNarratives[eventId]) continue;
+    events.push({
+      eventId,
+      type: 'challenge_failed',
+      ref: ch,
+      data: {
+        id: ch.id,
+        scope: ch.scope,
+        title: ch.title,
+        description: ch.description,
+        xpDelta: ch.xpDelta,
+      },
+    });
+  }
+
+  if (!events.length) return { usedAi: false, count: 0 };
+
+  const aiMap = new Map();
+  let usedAi = false;
+  const canCallAi = Boolean(
+    settings?.provider
+    && settings?.model
+    && (!providerNeedsKey(settings.provider) || String(apiKey || '').trim())
+    && (settings.provider !== 'custom' || String(settings.baseUrl || '').trim()),
+  );
+
+  if (canCallAi) {
+    const privacyMap = privacyMapFor(state, settings);
+    const system = 'You write ultra-short football press or dressing-room headlines (1 sentence, max 130 characters each). Use ONLY the given facts; never invent scores or player names. Output strictly JSON: {"items":[{"eventId":"...","headline":"..."}]}.';
+    const user = JSON.stringify({
+      player: snapshot?.player?.name || '',
+      club: snapshot?.club?.name || '',
+      league: snapshot?.league?.name || '',
+      gameDate: snapshot?.gameDate || '',
+      events: events.map((e) => ({ eventId: e.eventId, type: e.type, ...e.data })),
+    });
+    let timer = null;
+    try {
+      const raw = await Promise.race([
+        complete(settings, apiKey, { light: true, maxTokens: 320, privacyMap, system, user, log }),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('timeout')), 4500);
+        }),
+      ]);
+      const parsed = parseJson(raw);
+      const items = Array.isArray(parsed)
+        ? parsed
+        : (Array.isArray(parsed?.items) ? parsed.items : (Array.isArray(parsed?.headlines) ? parsed.headlines : []));
+      for (const item of items) {
+        const eid = String(item?.eventId || '').trim();
+        const text = String(item?.headline || item?.note || item?.text || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+        if (eid && text) aiMap.set(eid, text);
+      }
+      if (aiMap.size > 0) usedAi = true;
+    } catch (err) {
+      log(`Narrativa retos/claves: respaldo local (${err?.message === 'timeout' ? 'tiempo límite 4.5s' : err?.message || 'IA no disponible'}).`);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  const lang = settings?.language || 'es';
+  for (const ev of events) {
+    const aiText = aiMap.get(ev.eventId) || null;
+    const headline = aiText || fallbackKeyChallengeHeadline(ev, snapshot, lang);
+    ev.ref.headline = headline;
+    if (ev.type !== 'major_fixture') {
+      const bucket = ev.ref.scope === 'annual'
+        ? state.challenges?.annual?.[ev.ref.period]
+        : state.challenges?.monthly?.[ev.ref.period];
+      const match = Array.isArray(bucket) ? bucket.find((c) => c.id === ev.ref.id) : null;
+      if (match) match.headline = headline;
+    }
+    state.keyChallengeNarratives[ev.eventId] = {
+      headline,
+      source: aiText ? 'ai' : 'fallback',
+      date: snapshot?.gameDate || '',
+    };
+  }
+
+  const keys = Object.keys(state.keyChallengeNarratives);
+  if (keys.length > 200) {
+    for (const k of keys.slice(0, keys.length - 200)) delete state.keyChallengeNarratives[k];
+  }
+
+  return { usedAi, count: events.length };
+}
+
+function getKeyFixturesAndChallenges({ store }) {
+  const settings = store.getSettings?.() || {};
+  const dataDir = store?.dir || null;
+  const state = store.activeCareer();
+  if (!state || !state.snapshot) return null;
+  const kfView = keyFixtures.getKeyFixtureView(state, state.snapshot, { dataDir });
+  const chView = challenges.getChallengesView(state, state.snapshot, settings, { dataDir });
+  return {
+    keyFixtures: kfView,
+    challenges: chView,
+    config: kfView.config,
+    pendingSaveEffects: state.lifeHub?.pendingSaveEffects || null,
+    settings: {
+      lifeSaveEffects: Boolean(settings.lifeSaveEffects),
+      aiKeyChallengeNarrative: settings.aiKeyChallengeNarrative !== false,
+      strictChallengeMode: Boolean(settings.strictChallengeMode),
+    },
+  };
+}
+
+function toggleKeyFixtureManual(ctx, opts = {}) {
+  const store = ctx?.store;
+  const payload = (opts && typeof opts === 'object' && ('matchKey' in opts || 'forceKey' in opts || 'reason' in opts))
+    ? opts
+    : ctx;
+  const { matchKey, forceKey, reason } = payload || {};
+  const state = store.activeCareer();
+  if (!state || !state.snapshot) throw new Error('Sincroniza tu partida una primera vez.');
+  keyFixtures.toggleKeyFixtureManual(state, state.snapshot, matchKey, {
+    forceKey,
+    reason,
+    dataDir: store?.dir || null,
+  });
+  store.saveCareer(state);
+  return getKeyFixturesAndChallenges({ store });
+}
+
+function saveCompetitionConfig(ctx, configArg) {
+  const store = ctx?.store;
+  const config = configArg !== undefined ? configArg : ctx?.config;
+  const dataDir = store?.dir || null;
+  const savedConfig = keyFixtures.saveCompetitionConfig(dataDir, config);
+  const state = store.activeCareer();
+  if (state && state.snapshot) {
+    const settings = store.getSettings?.() || {};
+    let careerMatches = [];
+    if (settings.savePath) {
+      try { careerMatches = readSave(settings.savePath).matches || []; } catch { /* opcional */ }
+    }
+    keyFixtures.reEvaluateUpcomingKeyFixtures(state, state.snapshot, {
+      careerMatches,
+      dataDir,
+    });
+    store.saveCareer(state);
+    return getKeyFixturesAndChallenges({ store });
+  }
+  const settings = store.getSettings?.() || {};
+  return {
+    keyFixtures: null,
+    challenges: null,
+    config: savedConfig,
+    pendingSaveEffects: null,
+    settings: {
+      lifeSaveEffects: Boolean(settings.lifeSaveEffects),
+      aiKeyChallengeNarrative: settings.aiKeyChallengeNarrative !== false,
+      strictChallengeMode: Boolean(settings.strictChallengeMode),
+    },
+  };
+}
+
+function fallbackMercadoNarrative({ eventType, agent, deadlineDay, snapshot, lang = 'es' }) {
+  const club = snapshot?.club?.name || '';
+  const league = snapshot?.league?.name || '';
+  if (eventType === 'sign' && agent) {
+    if (lang === 'en') return `${agent.name} takes charge of your career plan: ${agent.specialty}.`;
+    if (lang === 'fr') return `${agent.name} prend en main ton projet sportif : ${agent.specialty}.`;
+    if (lang === 'pt') return `${agent.name} assume a gestão da tua carreira: ${agent.specialty}.`;
+    if (lang === 'it') return `${agent.name} prende in mano il tuo percorso: ${agent.specialty}.`;
+    if (lang === 'de') return `${agent.name} übernimmt deine Karriereplanung: ${agent.specialty}.`;
+    return `${agent.name} asume tu representación con foco claro: ${agent.specialty}.`;
+  }
+  const days = deadlineDay?.daysToClose;
+  const closeLabel = deadlineDay?.closeDate || '';
+  if (lang === 'en') return `Deadline Day alert${days != null ? ` (${days}d left)` : ''}: agents are accelerating final calls around ${club}.`;
+  if (lang === 'fr') return `Alerte Deadline Day${days != null ? ` (${days} j)` : ''} : les agents multiplient les coups de fil autour de ${club}.`;
+  if (lang === 'pt') return `Alerta Deadline Day${days != null ? ` (${days} d)` : ''}: movimentos finais em marcha no ${club}.`;
+  if (lang === 'it') return `Allerta Deadline Day${days != null ? ` (-${days} g)` : ''}: ore calde tra i procuratori intorno a ${club}.`;
+  if (lang === 'de') return `Deadline-Day-Alarm${days != null ? ` (${days} T.)` : ''}: Hochbetrieb bei den Beratern rund um ${club}.`;
+  return `Recta final de mercado (${closeLabel || league || club}): llamadas de última hora y decisiones clave en juego.`;
+}
+
+async function generateMercadoNarrative({
+  state,
+  snapshot,
+  settings = {},
+  apiKey = '',
+  eventType = 'sign',
+  agent = null,
+  deadlineDay = null,
+  log = () => {},
+} = {}) {
+  if (!state || settings?.aiKeyChallengeNarrative === false) return { usedAi: false, text: null };
+  state.mercadoAgentes ||= {};
+  state.mercadoAgentes.narratives ||= {};
+
+  let eventId = '';
+  if (eventType === 'sign' && agent?.id) {
+    const season = String(agent.signedSeason || snapshot?.season || snapshot?.gameDate?.slice(0, 4) || '');
+    eventId = `agent:sign:${agent.id}:${season}`;
+  } else if (eventType === 'deadline' && deadlineDay?.isDeadlineDay) {
+    const closeDate = String(deadlineDay.closeDate || snapshot?.gameDate || '').trim();
+    if (!closeDate) return { usedAi: false, text: null };
+    eventId = `agent:deadline:${closeDate}`;
+  } else {
+    return { usedAi: false, text: null };
+  }
+
+  const existing = state.mercadoAgentes.narratives[eventId];
+  if (existing?.text) {
+    if (eventType === 'sign' && state.mercadoAgentes.activeAgent && state.mercadoAgentes.activeAgent.id === agent.id) {
+      state.mercadoAgentes.activeAgent.presentationNote = existing.text;
+    }
+    if (eventType === 'deadline' && state.mercadoAgentes.deadlineDay) {
+      state.mercadoAgentes.deadlineDay.note = existing.text;
+    }
+    return { usedAi: false, text: existing.text };
+  }
+
+  let aiText = null;
+  const canCallAi = Boolean(
+    settings?.provider
+    && settings?.model
+    && (!providerNeedsKey(settings.provider) || String(apiKey || '').trim())
+    && (settings.provider !== 'custom' || String(settings.baseUrl || '').trim()),
+  );
+
+  if (canCallAi) {
+    const privacyMap = privacyMapFor(state, settings);
+    const system = 'You write one short grounded football-agent presentation quote or Deadline Day market note (1 sentence, max 140 chars). Never invent clubs, fees, or scores. Output strictly JSON: {"note":"..."}.';
+    const user = JSON.stringify({
+      eventType,
+      player: snapshot?.player?.name || '',
+      club: snapshot?.club?.name || '',
+      league: snapshot?.league?.name || '',
+      gameDate: snapshot?.gameDate || '',
+      ...(agent ? { agent: { name: agent.name, archetype: agent.archetype, specialty: agent.specialty, tier: agent.tier } } : {}),
+      ...(deadlineDay ? { deadlineDay: { period: deadlineDay.period, closeDate: deadlineDay.closeDate, daysToClose: deadlineDay.daysToClose } } : {}),
+    });
+    let timer = null;
+    try {
+      const raw = await Promise.race([
+        complete(settings, apiKey, { light: true, maxTokens: 220, privacyMap, system, user, log }),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('timeout')), 4500);
+        }),
+      ]);
+      const parsed = parseJson(raw);
+      const txt = String(parsed?.note || parsed?.quote || parsed?.headline || parsed?.text || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+      if (txt) aiText = txt;
+    } catch (err) {
+      log(`Narrativa agentes: respaldo local (${err?.message === 'timeout' ? 'tiempo límite 4.5s' : err?.message || 'IA no disponible'}).`);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  const text = aiText || fallbackMercadoNarrative({ eventType, agent, deadlineDay, snapshot, lang: settings?.language || 'es' });
+  state.mercadoAgentes.narratives[eventId] = {
+    text,
+    source: aiText ? 'ai' : 'fallback',
+    date: snapshot?.gameDate || '',
+  };
+  const nKeys = Object.keys(state.mercadoAgentes.narratives);
+  if (nKeys.length > 100) {
+    for (const k of nKeys.slice(0, nKeys.length - 100)) delete state.mercadoAgentes.narratives[k];
+  }
+  if (eventType === 'sign' && state.mercadoAgentes.activeAgent && state.mercadoAgentes.activeAgent.id === agent.id) {
+    state.mercadoAgentes.activeAgent.presentationNote = text;
+  }
+  if (eventType === 'deadline') {
+    state.mercadoAgentes.deadlineDayNote = text;
+    if (state.mercadoAgentes.deadlineDay) state.mercadoAgentes.deadlineDay.note = text;
+  }
+  return { usedAi: Boolean(aiText), text };
+}
+
+function attachMercadoNarratives(state, view) {
+  const narratives = state?.mercadoAgentes?.narratives;
+  if (!view || !narratives) return view;
+  if (view.activeAgent && !view.activeAgent.presentationNote) {
+    const season = String(view.activeAgent.signedSeason || state?.snapshot?.season || '');
+    const key = `agent:sign:${view.activeAgent.id}:${season}`;
+    if (narratives[key]?.text) view.activeAgent.presentationNote = narratives[key].text;
+  }
+  if (view.deadlineDay) {
+    const close = view.deadlineDay.closeDate || state?.snapshot?.gameDate || '';
+    const dKey = close ? `agent:deadline:${close}` : '';
+    const note = (dKey && narratives[dKey]?.text) || state?.mercadoAgentes?.deadlineDayNote || null;
+    if (note) view.deadlineDay.note = note;
+  }
+  return view;
+}
+
+function readCareerSafeForAgentes(settings) {
+  if (!settings?.savePath) return null;
+  try { return readSave(settings.savePath); } catch { return null; }
+}
+
+function resolveAgentesContext(stg) {
+  const career = readCareerSafeForAgentes(stg);
+  let db = null;
+  if (career) {
+    try { db = playerDb(career, stg || {}, () => {}); } catch { db = null; }
+  }
+  return { career, db };
+}
+
+function getMercadoAgentes({ store, settings } = {}) {
+  const stg = settings || store.getSettings?.() || {};
+  const state = store.activeCareer();
+  if (!state || !state.snapshot) return null;
+  const { career, db } = resolveAgentesContext(stg);
+  const view = attachMercadoNarratives(
+    state,
+    getMercadoAgentesView(state, state.snapshot, career, { dataDir: store?.dir || null, db }),
+  );
+  const playableClubs = career
+    ? listAllPlayableClubs(career, state.snapshot, state).clubs.map((c) => ({
+      clubRef: c.clubRef,
+      clubName: c.clubName,
+      league: c.league,
+      leagueId: c.leagueId,
+      rosterCount: c.rosterCount,
+      isFull: c.isFull,
+    }))
+    : [];
+  return {
+    view,
+    playableClubs,
+    pendingSaveEffects: state.lifeHub?.pendingSaveEffects || null,
+    settings: {
+      lifeSaveEffects: Boolean(stg?.lifeSaveEffects),
+      aiKeyChallengeNarrative: stg?.aiKeyChallengeNarrative !== false,
+    },
+  };
+}
+
+function saveMercadoAgentesConfig(ctx, payloadArg) {
+  const store = ctx?.store;
+  const stg = ctx?.settings || store.getSettings?.() || {};
+  const payload = payloadArg !== undefined ? payloadArg : ctx;
+  const state = store.activeCareer();
+  if (!state || !state.snapshot) throw new Error('Sincroniza tu partida una primera vez.');
+  const { career, db } = resolveAgentesContext(stg);
+  setMercadoOvrConfig(state, state.snapshot, payload || {}, { dataDir: store?.dir || null, career, db });
+  store.saveCareer(state);
+  return getMercadoAgentes({ store, settings: stg });
+}
+
+async function signMercadoAgent(ctx, payloadArg) {
+  const store = ctx?.store;
+  const stg = ctx?.settings || store.getSettings?.() || {};
+  const payload = payloadArg !== undefined ? payloadArg : ctx;
+  const agentId = typeof payload === 'string' ? payload : payload?.agentId;
+  const state = store.activeCareer();
+  if (!state || !state.snapshot) throw new Error('Sincroniza tu partida una primera vez.');
+  const { career, db } = resolveAgentesContext(stg);
+  const signResult = signAgent(state, state.snapshot, agentId, { dataDir: store?.dir || null, career, db });
+  if (!signResult.alreadyActive && signResult.agent) {
+    const apiKey = store.getKey?.(stg.provider) || '';
+    await generateMercadoNarrative({
+      state,
+      snapshot: state.snapshot,
+      settings: stg,
+      apiKey,
+      eventType: 'sign',
+      agent: signResult.agent,
+    });
+  }
+  store.saveCareer(state);
+  return { signResult, ...getMercadoAgentes({ store, settings: stg }) };
+}
+
+async function renewMercadoAgent({ store, settings } = {}) {
+  const stg = settings || store.getSettings?.() || {};
+  const state = store.activeCareer();
+  if (!state || !state.snapshot) throw new Error('Sincroniza tu partida una primera vez.');
+  const { career, db } = resolveAgentesContext(stg);
+  const renewResult = renewAgent(state, state.snapshot, { dataDir: store?.dir || null, career, db });
+  if (renewResult?.agent) {
+    const apiKey = store.getKey?.(stg.provider) || '';
+    await generateMercadoNarrative({
+      state,
+      snapshot: state.snapshot,
+      settings: stg,
+      apiKey,
+      eventType: 'sign',
+      agent: renewResult.agent,
+    });
+  }
+  store.saveCareer(state);
+  return { renewResult, ...getMercadoAgentes({ store, settings: stg }) };
+}
+
+function saveMercadoClubLevels(ctx, payloadArg) {
+  const store = ctx?.store;
+  const stg = ctx?.settings || store.getSettings?.() || {};
+  const payload = payloadArg !== undefined ? payloadArg : ctx;
+  const dataDir = store?.dir || null;
+  const cur = loadClubLevelsConfig(dataDir);
+  const next = {
+    ...cur,
+    ...(payload && typeof payload === 'object' ? payload : {}),
+  };
+  if (payload?.escaparateLigaTop5 && typeof payload.escaparateLigaTop5 === 'object') {
+    next.escaparateLigaTop5 = { ...(cur.escaparateLigaTop5 || {}), ...payload.escaparateLigaTop5 };
+  }
+  if (payload?.roleThresholds && typeof payload.roleThresholds === 'object') {
+    next.roleThresholds = { ...(cur.roleThresholds || {}), ...payload.roleThresholds };
+  }
+  if (payload?.clubs && typeof payload.clubs === 'object') {
+    next.clubs = payload.clubs;
+  }
+  const savedConfig = saveClubLevelsConfig(dataDir, next);
+  const state = store.activeCareer();
+  if (state && state.snapshot) {
+    state.mercadoAgentes ||= {};
+    if (payload?.escaparateLigaTop5 && typeof payload.escaparateLigaTop5.enabled === 'boolean') {
+      state.mercadoAgentes.showcaseBonusEnabled = savedConfig.escaparateLigaTop5?.enabled !== false;
+    }
+    const { career, db } = resolveAgentesContext(stg);
+    if (career) {
+      syncMercadoAgentes(state, state.snapshot, career, { dataDir, db });
+    }
+    store.saveCareer(state);
+    return getMercadoAgentes({ store, settings: stg });
+  }
+  return {
+    view: null,
+    clubLevelsConfig: savedConfig,
+    playableClubs: [],
+    pendingSaveEffects: null,
+    settings: {
+      lifeSaveEffects: Boolean(stg?.lifeSaveEffects),
+      aiKeyChallengeNarrative: stg?.aiKeyChallengeNarrative !== false,
+    },
+  };
+}
+
+function refreshMercadoShortlist({ store, settings } = {}) {
+  const stg = settings || store.getSettings?.() || {};
+  const state = store.activeCareer();
+  if (!state || !state.snapshot) throw new Error('Sincroniza tu partida una primera vez.');
+  const { career, db } = resolveAgentesContext(stg);
+  if (career) {
+    syncMercadoAgentes(state, state.snapshot, career, { dataDir: store?.dir || null, db });
+  } else {
+    generateShortlist(state, state.snapshot, null, { dataDir: store?.dir || null, db });
+  }
+  store.saveCareer(state);
+  return getMercadoAgentes({ store, settings: stg });
+}
+
+function validateMercadoFl27Offer(ctx, payloadArg) {
+  const store = ctx?.store;
+  const stg = ctx?.settings || store.getSettings?.() || {};
+  const payload = payloadArg !== undefined ? payloadArg : ctx;
+  const { clubRef = null, clubQuery = '' } = payload || {};
+  const state = store.activeCareer();
+  if (!state || !state.snapshot) throw new Error('Sincroniza tu partida una primera vez.');
+  const { career, db } = resolveAgentesContext(stg);
+  const validation = validateFl27Offer(state, state.snapshot, career, { clubRef, clubQuery }, { dataDir: store?.dir || null, db });
+  return { validation, ...getMercadoAgentes({ store, settings: stg }) };
+}
+
+function applyMercadoOfferDecision(ctx, payloadArg) {
+  const store = ctx?.store;
+  const stg = ctx?.settings || store.getSettings?.() || {};
+  const payload = payloadArg !== undefined ? payloadArg : ctx;
+  const { clubRef = null, clubName = '', league = '', action = 'accept_validated' } = payload || {};
+  const state = store.activeCareer();
+  if (!state || !state.snapshot) throw new Error('Sincroniza tu partida una primera vez.');
+  const { career, db } = resolveAgentesContext(stg);
+  const decision = applyOfferDecision(state, state.snapshot, career, { clubRef, clubName, league, action }, { dataDir: store?.dir || null, db });
+  store.saveCareer(state);
+  return { decision, ...getMercadoAgentes({ store, settings: stg }) };
+}
+
+module.exports = { getTransferInterests, setTransferMode, listTransferClubs, refreshTransferInterests, acceptTransferInterest, repairTransferSchedule, getMercadoAgentes, saveMercadoAgentesConfig, signMercadoAgent, renewMercadoAgent, saveMercadoClubLevels, refreshMercadoShortlist, validateMercadoFl27Offer, applyMercadoOfferDecision, generateMercadoNarrative, getXpProgression, xpSetMode, xpQueue, xpUnqueue, xpReset, xpApply, xpSkillAdd, xpSkillRemove, xpSkillUnqueue, xpSkillReset, xpSkillCap, xpSkillApply, formArrowSet, formArrowApply, startLifeInterview, submitLifeInterview, answerLifeMediaOffer, diffBio, addHooks, getNarrativeMemory, dismissNarrativeArc, clearNarrativeQuestions, savePrivacy, savePersona, updateAgent, generateBackstory, saveSquadBirthdays, resetCareer, saveNationalPaper, saveClubAlias, saveLifeEvents, calibrateCareerLifeHub, buyLifeAsset, sellLifeAsset, getSponsorCatalog, addLifeSponsor, updateLifeSponsor, removeLifeSponsor, answerLifeSponsorOffer, answerLifeBiddingWar, answerLifeOneTimeDeal, completeLifeObligation, rescheduleLifeObligation, doLifeAction, answerLifeDilemma, setLifeMedia, ensureLifeHub, calendarAdvance, getCalendarAgenda, resolveLifeCalendarDecision, flipCalendarBirthdayShift, scheduleCalendarActivity, runDailyAiPulse, calendarSetMode, calendarAddEvent, calendarRemoveEvent, applyLifeSaveEffects, dismissLifeSaveEffects, getKeyFixturesAndChallenges, toggleKeyFixtureManual, saveCompetitionConfig, generateKeyChallengeNarratives, noteKeyMemory, privacyMapFor, previewMasked, getAiAuditLog, conductApply, pollOptions, pollPercents, bigEdition, pressPanel, emitInterviewSilenceReactions, transcribeDictation, chatFacts, kopInteractionFacts, pressFacts, mailReplyFacts, gameDirFor, loadScores, addEditionPosts, writeDiscussions, writeTransversale, transversaleDesk, transversaleFacts, pressMoments, transversalePlan, articleProblems, loadState, refreshEmblems, followAccount, updateProfile, PROFILE_COLORS, sync, post, likePost, repostPost, replyToPost, replyMail, sendDm, sendHuddle, readHuddle, newCareerInfo, factsFor, refreshMedia, openPress, submitPress, skipPress, alteredQuotes, mentionDirectory, setAgentStance, setTransferRequest, redirectOffer, transversaleBrief, influenceView, influenceSearch, influenceRequest, influenceApply };

@@ -165,6 +165,8 @@ function localizeLocalPaperName(rawName) {
 
 const SITES = [
   { id: 'skills', label: () => 'Habilidades y XP' },
+  { id: 'challenges', label: () => 'Retos y Partidos Clave' },
+  { id: 'agentes', label: () => 'Mercado y Representantes' },
   { id: 'market', label: () => 'Mercado / Interés' },
   { id: 'pantheon', label: () => tr('Panthéon') },
   { id: 'settings', hidden: true, label: () => 'Ajustes' },
@@ -1902,7 +1904,7 @@ function setSyncBusy(busy) {
 // ----- Le mouvement. Une page qui change entre à l'écran, bloc après bloc ; ce qui est plus bas apparaît quand on y arrive.
 // Un simple redessin (une synchro, un clic dans la même page) ne rejoue rien. Rien de tout ça si Windows demande moins d'animations.
 const LL_BLOCKS = ['.gz-lead-main', '.gz-lead-item', '.gz-authors', '.gz-feature-art', '.gz-feature-text', '.gz-card', '.gz-sc', '.gz-mc-card', '.gz-post', '.gz-sb', '.fb-side > *', '.fb-hero', '.fb-card', '.fb-m', '.fb-widget', '.fb-wall-row', '.fb-wall-card', '.fb-content', '.fb-author', '.fb-reactions', '.fb-postnav', '.fb-full',
-  '.tw-form', '.tw-li', '.tw-detail', '.tw-profile', '.tw-explore', '.tw-aside-in > *', '.sm-band', '.sm-item', '.sm-bar', '.sm-thread > *', '.dc-side', '.dc-head', '.dc-sec', '.ds-foot', '.ib > *', '.hd-row', '.hd-msgs > *', '.sc-head', '.sc-card', '.sc .card', '.pt-id', '.pt-visual', '.pt-about', '.pt-card', '.rg .card'].join(', ');
+  '.tw-form', '.tw-li', '.tw-detail', '.tw-profile', '.tw-explore', '.tw-aside-in > *', '.sm-band', '.sm-item', '.sm-bar', '.sm-thread > *', '.dc-side', '.dc-head', '.dc-sec', '.ds-foot', '.ib > *', '.hd-row', '.hd-msgs > *', '.sc-head', '.sc-card', '.sc .card', '.ch-hero', '.ch-card', '.ch-item', '.ag-card', '.ag-agent', '.ag-dest', '.pt-id', '.pt-visual', '.pt-about', '.pt-card', '.rg .card'].join(', ');
 const LL_COUNTS = '.sc-hero-strip b, .ib-score-top b';
 const llPageKey = () => [current, setupActive(), view.skSec, view.skOpen, view.scPlayerTab, view.skTab, view.skCompTab, view.skComp, view.skTeam, view.skTeamTab, current === 'stats' && Boolean(skCache.data),
   view.mailFolder, view.smDossier, view.smInfluence, view.natArticle?.edition, view.natArticle?.i, view.natAll, view.natAll && view.natOldest, view.locArticle?.edition, view.locArticle?.i, view.fbTab, view.blogCat, view.blogMonth, view.blogOld, view.press, view.twFilter, view.twPost, view.twAuthor, view.twFollowing, view.twDm, view.twQuery, view.hdGroup].map((x) => (x === false || x == null ? '' : typeof x === 'object' ? JSON.stringify(x) : x)).join('|');
@@ -1955,7 +1957,7 @@ function llEnter(page) {
 }
 
 // Le cadre de LifeLegend : le rail des sites et son encoche, l'onglet du site ouvert, les outils et le profil.
-const SITE_ICON = { skills: 'poll', market: 'swap', pantheon: 'trophy' };
+const SITE_ICON = { skills: 'poll', challenges: 'flag', agentes: 'briefcase', market: 'swap', pantheon: 'trophy' };
 // La page défile dans la feuille du cadre, plus dans la fenêtre.
 const llView = () => document.getElementById('ll-view');
 const viewScrollTo = (top, smooth = false) => llView()?.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
@@ -2003,17 +2005,31 @@ function paintShell() {
 
   const me = s ? state.profile?.displayName || s.player.name : '';
   const initials = me ? fbInitials(me) : hi('user');
+  const hasCustomAvatar = Boolean(s && profileImg(state.profile?.avatar));
   const items = [
     ['Habilidades y XP', 'skills'],
+    ['Retos y Partidos Clave', 'challenges'],
+    ['Mercado y Representantes', 'agentes'],
     ['Mercado / Interés', 'market'],
     [tr('Panthéon'), 'pantheon'],
     ['Ajustes', 'settings'],
   ];
   const box2 = $('#ll-me');
   box2.innerHTML = `<button class="ll-me-btn" id="ll-me-btn" type="button" aria-haspopup="true" aria-expanded="${shellMenu}"${s ? '' : ' disabled'}>${me ? `<span class="ll-me-name">${esc(me)}</span><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 9.5h12L12 16z"/></svg>` : ''}<span class="ll-me-face">${s ? myFaceIn(initials) : initials}</span></button>
-    ${shellMenu && s ? `<div class="ll-menu" role="menu"><small>LifeLegend</small>${items.map(([label], k) => `<button type="button" role="menuitem" data-llmenu="${k}">${esc(label)}</button>`).join('')}</div>` : ''}`;
+    ${shellMenu && s ? `<div class="ll-menu" role="menu"><small>LifeLegend</small>${items.map(([label], k) => `<button type="button" role="menuitem" data-llmenu="${k}">${esc(label)}</button>`).join('')}<hr class="ll-menu-sep"><button type="button" role="menuitem" id="ll-me-photo">Cambiar foto del jugador…</button>${hasCustomAvatar ? '<button type="button" role="menuitem" id="ll-me-photo-reset">Restaurar cara del juego</button>' : ''}</div>` : ''}`;
   box2.querySelector('#ll-me-btn').onclick = (ev) => { ev.stopPropagation(); shellMenu = !shellMenu; shellCalOpen = false; shellNotifOpen = false; paintShell(); };
   box2.querySelectorAll('[data-llmenu]').forEach((b) => { b.onclick = () => { const [, site] = items[Number(b.dataset.llmenu)]; shellGo(site); }; });
+  const photoMenuBtn = box2.querySelector('#ll-me-photo');
+  if (photoMenuBtn) photoMenuBtn.onclick = (ev) => { ev.stopPropagation(); shellMenu = false; paintShell(); openAvatarPicker(); };
+  const resetMenuBtn = box2.querySelector('#ll-me-photo-reset');
+  if (resetMenuBtn) {
+    resetMenuBtn.onclick = async (ev) => {
+      ev.stopPropagation();
+      shellMenu = false;
+      paintShell();
+      await resetPlayerAvatar();
+    };
+  }
 }
 document.fonts?.ready.then(() => dispatchEvent(new Event('resize')));
 addEventListener('resize', () => { const tabs = document.getElementById('tabs'); if (tabs?.querySelector('.tab-line')) placeTabLine(tabs, false); });
@@ -2027,16 +2043,18 @@ function render() {
   if (!SITES.some((s) => s.id === current)) current = 'skills';
   const tabs = $('#tabs');
   const clubsN = state?.transferInterest?.clubs?.length || 0;
+  const pendingCoach = Number(state?.lifeHub?.pendingSaveEffects?.affectionDelta) !== 0;
+  const isDeadline = Boolean(state?.mercadoAgentes?.deadlineDay?.isDeadlineDay);
   tabs.innerHTML = SITES.filter((s) => !s.hidden).map((s) => `
     <button class="tab${s.id === current ? ' active' : ''}" type="button" data-site="${s.id}" aria-label="${esc(s.label())}"${s.id === current ? ' aria-current="page"' : ''}>
-      ${hi(SITE_ICON[s.id])}<span class="tab-label">${esc(s.label())}</span>${s.id === 'market' && clubsN ? `<span class="count">${clubsN}</span>` : ''}
+      ${hi(SITE_ICON[s.id])}<span class="tab-label">${esc(s.label())}</span>${s.id === 'market' && clubsN ? `<span class="count">${clubsN}</span>` : ''}${s.id === 'challenges' && pendingCoach ? '<span class="tab-dot" title="Relación técnico pendiente"></span>' : ''}${s.id === 'agentes' && isDeadline ? '<span class="tab-dot" title="Deadline Day"></span>' : ''}
     </button>`).join('');
   tabs.querySelectorAll('.tab').forEach((b) => { b.onclick = () => go(b.dataset.site); });
   paintTabs(tabs);
   const page = $('#page');
   page.className = `site site-${current}`;
   if (setupActive() && current !== 'settings') { renderSetup(page); paintShell(); return; }
-  const renderers = { skills: renderSkills, market: renderMarket, pantheon: renderPantheon, settings: renderSettings };
+  const renderers = { skills: renderSkills, challenges: renderChallenges, agentes: renderMercadoAgentes, market: renderMarket, pantheon: renderPantheon, settings: renderSettings };
   renderers[current](page);
   llEnter(page);
   paintShell();
@@ -5433,57 +5451,189 @@ function openProfileEditor() {
 
   // Recadrage : l'image couvre toujours le cadre ; on la fait glisser, le curseur zoome.
   function drawCrop() {
-    const spec = PROFILE_MEDIA[crop.kind];
-    box.innerHTML = `<div class="tw-modal" role="dialog" aria-modal="true" aria-label="${tr(spec.title)}">
-      <div class="tw-modal-head"><button class="tw-iconbtn tw-modal-x" data-back aria-label="${tr('Retour')}">${hi('back')}</button><h2>${tr(spec.title)}</h2><button class="tw-btn tw-btn-sm" id="pe-apply">${tr('Appliquer')}</button></div>
-      <div class="tw-crop-stage"><div class="tw-crop-frame ${crop.kind}" id="pe-frame"><img src="${esc(crop.img.src)}" alt="" draggable="false"></div></div>
-      <div class="tw-crop-zoom"><button class="tw-iconbtn" data-zoom="-0.25" aria-label="${tr('Dézoomer')}">${hi('minus')}</button><input type="range" id="pe-zoom" min="1" max="4" step="0.01" value="${crop.z}" aria-label="${tr('Zoom')}"><button class="tw-iconbtn" data-zoom="0.25" aria-label="${tr('Zoomer')}">${hi('plus')}</button></div>
-      <p class="tw-pe-note tw-crop-note">${tr('Fais glisser l’image pour la placer dans le cadre.')}</p></div>`;
-    const frame = box.querySelector('#pe-frame'), im = frame.querySelector('img'), zoom = box.querySelector('#pe-zoom');
-    const { naturalWidth: w, naturalHeight: h } = crop.img;
-    const W = frame.clientWidth, H = frame.clientHeight;
-    const base = Math.max(W / w, H / h);
-    const scale = () => base * crop.z;
-    const clamp = () => {
-      crop.x = Math.min(0, Math.max(W - w * scale(), crop.x));
-      crop.y = Math.min(0, Math.max(H - h * scale(), crop.y));
-    };
-    const place = () => { clamp(); im.style.width = `${w * scale()}px`; im.style.transform = `translate(${crop.x}px, ${crop.y}px)`; };
-    if (crop.x == null) { crop.x = (W - w * scale()) / 2; crop.y = (H - h * scale()) / 2; }
-    place();
-    // Zoom autour du centre du cadre.
-    const setZoom = (z) => {
-      const nz = Math.min(4, Math.max(1, z));
-      const cx = (W / 2 - crop.x) / scale(), cy = (H / 2 - crop.y) / scale();
-      crop.z = nz;
-      crop.x = W / 2 - cx * scale(); crop.y = H / 2 - cy * scale();
-      zoom.value = nz;
-      place();
-    };
-    zoom.oninput = () => setZoom(Number(zoom.value));
-    box.querySelectorAll('[data-zoom]').forEach((b) => { b.onclick = () => setZoom(crop.z + Number(b.dataset.zoom)); });
-    frame.onwheel = (ev) => { ev.preventDefault(); setZoom(crop.z * (ev.deltaY < 0 ? 1.08 : 1 / 1.08)); };
-    let drag = null;
-    frame.onpointerdown = (ev) => { drag = { x: ev.clientX - crop.x, y: ev.clientY - crop.y }; frame.setPointerCapture(ev.pointerId); };
-    frame.onpointermove = (ev) => { if (!drag) return; crop.x = ev.clientX - drag.x; crop.y = ev.clientY - drag.y; place(); };
-    frame.onpointerup = frame.onpointercancel = () => { drag = null; };
-    box.querySelector('[data-back]').onclick = () => { crop = null; draw(); };
-    box.querySelector('#pe-apply').onclick = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = spec.w; canvas.height = spec.h;
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, spec.w, spec.h);
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(crop.img, -crop.x / scale(), -crop.y / scale(), W / scale(), H / scale(), 0, 0, spec.w, spec.h);
-      ed[crop.kind] = canvas.toDataURL('image/jpeg', 0.9);
-      crop = null;
-      draw();
-    };
+    mountCropModalBody(box, crop, PROFILE_MEDIA[crop.kind], {
+      onBack: () => { crop = null; draw(); },
+      onApply: (dataUrl) => {
+        ed[crop.kind] = dataUrl;
+        crop = null;
+        draw();
+      },
+      applyLabel: tr('Appliquer'),
+    });
   }
 
   draw();
   box.querySelector('[data-f="displayName"]')?.focus();
+}
+
+function mountCropModalBody(box, crop, spec, { onBack, onApply, applyLabel = 'Aplicar' }) {
+  box.innerHTML = `<div class="tw-modal" role="dialog" aria-modal="true" aria-label="${tr(spec.title)}">
+    <div class="tw-modal-head"><button class="tw-iconbtn tw-modal-x" data-back aria-label="${tr('Retour')}">${hi('back')}</button><h2>${tr(spec.title)}</h2><button class="tw-btn tw-btn-sm" id="pe-apply">${esc(applyLabel)}</button></div>
+    <div class="tw-crop-stage"><div class="tw-crop-frame ${crop.kind}" id="pe-frame"><img src="${esc(crop.img.src)}" alt="" draggable="false"></div></div>
+    <div class="tw-crop-zoom"><button class="tw-iconbtn" data-zoom="-0.25" aria-label="${tr('Dézoomer')}">${hi('minus')}</button><input type="range" id="pe-zoom" min="1" max="4" step="0.01" value="${crop.z}" aria-label="${tr('Zoom')}"><button class="tw-iconbtn" data-zoom="0.25" aria-label="${tr('Zoomer')}">${hi('plus')}</button></div>
+    <p class="tw-pe-note tw-crop-note">${tr('Fais glisser l’image pour la placer dans le cadre.')}</p></div>`;
+  const frame = box.querySelector('#pe-frame'), im = frame.querySelector('img'), zoom = box.querySelector('#pe-zoom');
+  const { naturalWidth: w, naturalHeight: h } = crop.img;
+  const W = frame.clientWidth, H = frame.clientHeight;
+  const base = Math.max(W / w, H / h);
+  const scale = () => base * crop.z;
+  const clamp = () => {
+    crop.x = Math.min(0, Math.max(W - w * scale(), crop.x));
+    crop.y = Math.min(0, Math.max(H - h * scale(), crop.y));
+  };
+  const place = () => { clamp(); im.style.width = `${w * scale()}px`; im.style.transform = `translate(${crop.x}px, ${crop.y}px)`; };
+  if (crop.x == null) { crop.x = (W - w * scale()) / 2; crop.y = (H - h * scale()) / 2; }
+  place();
+  const setZoom = (z) => {
+    const nz = Math.min(4, Math.max(1, z));
+    const cx = (W / 2 - crop.x) / scale(), cy = (H / 2 - crop.y) / scale();
+    crop.z = nz;
+    crop.x = W / 2 - cx * scale(); crop.y = H / 2 - cy * scale();
+    zoom.value = nz;
+    place();
+  };
+  zoom.oninput = () => setZoom(Number(zoom.value));
+  box.querySelectorAll('[data-zoom]').forEach((b) => { b.onclick = () => setZoom(crop.z + Number(b.dataset.zoom)); });
+  frame.onwheel = (ev) => { ev.preventDefault(); setZoom(crop.z * (ev.deltaY < 0 ? 1.08 : 1 / 1.08)); };
+  let drag = null;
+  frame.onpointerdown = (ev) => { drag = { x: ev.clientX - crop.x, y: ev.clientY - crop.y }; frame.setPointerCapture(ev.pointerId); };
+  frame.onpointermove = (ev) => { if (!drag) return; crop.x = ev.clientX - drag.x; crop.y = ev.clientY - drag.y; place(); };
+  frame.onpointerup = frame.onpointercancel = () => { drag = null; };
+  box.querySelector('[data-back]').onclick = onBack;
+  const applyBtn = box.querySelector('#pe-apply');
+  applyBtn.onclick = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = spec.w; canvas.height = spec.h;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, spec.w, spec.h);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(crop.img, -crop.x / scale(), -crop.y / scale(), W / scale(), H / scale(), 0, 0, spec.w, spec.h);
+    onApply(canvas.toDataURL('image/jpeg', 0.9), applyBtn);
+  };
+}
+
+async function resetPlayerAvatar() {
+  if (!state?.snapshot || !live?.saveProfile) return;
+  try {
+    state = await live.saveProfile({ avatar: null });
+    render();
+    toast('Foto restaurada a la miniface de Football Life 2027.');
+  } catch (err) {
+    toast(err?.message || 'No se pudo restaurar la foto.', true);
+  }
+}
+
+function openAvatarPicker() {
+  if (!state?.snapshot || !live?.saveProfile || $('.tw-modal-back')) return;
+  let crop = null;
+  let busy = false;
+  const box = document.createElement('div');
+  box.className = 'tw tw-modal-back';
+  document.body.appendChild(box);
+  const close = () => { box.remove(); document.removeEventListener('keydown', onKey, true); };
+  const onKey = (ev) => {
+    if (ev.key !== 'Escape') return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (busy) return;
+    if (crop) { crop = null; drawPicker(); } else close();
+  };
+  document.addEventListener('keydown', onKey, true);
+  box.onclick = (ev) => { if (!busy && ev.target === box) close(); };
+
+  function drawPicker() {
+    if (crop) {
+      mountCropModalBody(box, crop, PROFILE_MEDIA.avatar, {
+        onBack: () => { if (!busy) { crop = null; drawPicker(); } },
+        onApply: async (dataUrl, applyBtn) => {
+          if (busy) return;
+          busy = true;
+          applyBtn.disabled = true;
+          applyBtn.textContent = 'Guardando…';
+          try {
+            state = await live.saveProfile({ avatar: dataUrl });
+            close();
+            render();
+            toast('Foto del jugador actualizada.');
+          } catch (err) {
+            busy = false;
+            applyBtn.disabled = false;
+            applyBtn.textContent = 'Guardar foto';
+            toast(err?.message || 'No se pudo guardar la foto.', true);
+          }
+        },
+        applyLabel: 'Guardar foto',
+      });
+      return;
+    }
+
+    const pName = state.profile?.displayName || state.snapshot?.player?.name || 'Jugador';
+    const customPhoto = profileImg(state.profile?.avatar);
+    const previewHtml = customPhoto
+      ? `<img src="${esc(customPhoto)}" alt="">`
+      : faceIn(state.snapshot?.player?.name, playerSilhouetteHtml());
+
+    box.innerHTML = `<div class="tw-modal" role="dialog" aria-modal="true" aria-label="Foto del jugador">
+      <div class="tw-modal-head">
+        <button class="tw-iconbtn tw-modal-x" data-close aria-label="Cerrar">${hi('xmark')}</button>
+        <h2>Foto del jugador</h2>
+      </div>
+      <div class="ll-av-body">
+        <div class="ll-av-preview">${previewHtml}</div>
+        <div class="ll-av-meta">
+          <b>${esc(pName)}</b>
+          <small>${customPhoto ? 'Foto personalizada activa en Panthéon y cabecera' : 'Usando miniface base de Football Life 2027'}</small>
+        </div>
+        <div class="ll-av-acts">
+          <button type="button" class="tw-btn" id="av-pick-btn">Elegir imagen…</button>
+          ${customPhoto ? '<button type="button" class="tw-btn tw-btn-outline" id="av-reset-btn">Restaurar cara del juego</button>' : ''}
+        </div>
+        <p class="tw-pe-note">Formatos: JPEG, PNG, WebP o GIF (máx. 20 MB). Podrás recortarla y ajustar el zoom antes de guardar.</p>
+      </div>
+      <input type="file" id="av-file" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+    </div>`;
+
+    box.querySelector('[data-close]').onclick = close;
+    const file = box.querySelector('#av-file');
+    box.querySelector('#av-pick-btn').onclick = () => { file.value = ''; file.click(); };
+    file.onchange = () => {
+      const f = file.files[0];
+      if (!f) return;
+      if (!/^image\/(jpeg|png|webp|gif)$/.test(f.type)) { toast('Elige una imagen JPEG, PNG, WebP o GIF.', true); return; }
+      if (f.size > 20 * 1024 * 1024) { toast('Imagen demasiado pesada (máximo 20 MB).', true); return; }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => { crop = { kind: 'avatar', img, z: 1 }; drawPicker(); };
+        img.onerror = () => toast('No se pudo leer la imagen.', true);
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(f);
+    };
+    const resetBtn = box.querySelector('#av-reset-btn');
+    if (resetBtn) {
+      resetBtn.onclick = async () => {
+        if (busy) return;
+        busy = true;
+        resetBtn.disabled = true;
+        resetBtn.textContent = 'Restaurando…';
+        try {
+          state = await live.saveProfile({ avatar: null });
+          close();
+          render();
+          toast('Foto restaurada a la miniface de Football Life 2027.');
+        } catch (err) {
+          busy = false;
+          resetBtn.disabled = false;
+          resetBtn.textContent = 'Restaurar cara del juego';
+          toast(err?.message || 'No se pudo restaurar la foto.', true);
+        }
+      };
+    }
+  }
+
+  drawPicker();
 }
 
 function renderTribune(page) {
@@ -7837,12 +7987,13 @@ function xpCacheKey() {
   const spent = state.xpProgress?.spent || 0;
   const pend = state.xpProgress?.pending?.length || 0;
   const date = state.snapshot?.gameDate || '';
+  const syncAt = state.lastSync?.at || '';
   const apps = state.snapshot?.stats?.total?.apps || 0;
   const pSkills = (state.xpProgress?.pendingSkills || []).map((x) => `${x.action}:${x.code}`).join(',');
   const overCap = state.xpProgress?.allowOverCap ? 1 : 0;
   const owned = (state.snapshot?.player?.training?.skillsOwned || []).join(',');
   const mode = state.xpProgress?.mode || 'normal';
-  return `${state.careerId}|${date}|${apps}|${spent}|${pend}|${pSkills}|${overCap}|${owned}|${mode}`;
+  return `${state.careerId}|${date}|${syncAt}|${apps}|${spent}|${pend}|${pSkills}|${overCap}|${owned}|${mode}`;
 }
 
 function xpData() {
@@ -7850,12 +8001,17 @@ function xpData() {
   if (!key || !live?.xpSummary) return null;
   if (xpCache.key === key && xpCache.data) return xpCache.data;
   if (!xpCache.loading) {
-    xpCache.loading = live.xpSummary().then((res) => {
+    const p = live.xpSummary().then((res) => {
+      if (xpCacheKey() !== key) {
+        if (xpCache.loading === p) xpCache.loading = null;
+        return;
+      }
       xpCache = { key, data: res, loading: null };
       if (current === 'skills' || current === 'stats') render();
     }).catch(() => {
-      xpCache.loading = null;
+      if (xpCache.loading === p) xpCache.loading = null;
     });
+    xpCache.loading = p;
   }
   return xpCache.data;
 }
@@ -7961,6 +8117,10 @@ function xpProgressionCard(s) {
   const recentHtml = (xp.recentMatches || []).length
     ? `<ul class="xp-log">${xp.recentMatches.map((m) => {
         const opp = m.home === s.club.name ? m.away : m.home;
+        const mult = Number(m.keyMultiplier) > 1 ? Number(m.keyMultiplier) : 1;
+        const multBadge = mult > 1
+          ? ` <span class="xp-key-badge" title="${esc((m.keyReasons || []).join(' · ') || 'Partido clave')}">×${mult}</span>`
+          : '';
         const bits = [
           m.starter ? 'Titular' : 'Suplente',
           m.goals ? `${m.goals} G` : null,
@@ -7968,7 +8128,7 @@ function xpProgressionCard(s) {
           Number.isFinite(m.rating) ? `Nota ${fmtNote(m.rating)}` : null,
           m.motm ? 'MVP' : null,
         ].filter(Boolean).join(' · ');
-        return `<li><span><b>${esc(opp || `${m.home} - ${m.away}`)}</b> <small>${esc(shortDate(m.date))} · ${esc(bits)}</small></span><em class="up">+${fmtNum(m.xp.total)} XP</em></li>`;
+        return `<li><span><b>${esc(opp || `${m.home} - ${m.away}`)}</b>${multBadge} <small>${esc(shortDate(m.date))} · ${esc(bits)}</small></span><em class="up">+${fmtNum(m.xp.total)} XP</em></li>`;
       }).join('')}</ul>`
     : `<p class="sc-fine">Juega partidos y sincroniza para empezar a acumular experiencia.</p>`;
 
@@ -8001,13 +8161,23 @@ function xpProgressionCard(s) {
       : `<span class="xp-mode-info">Por seguridad, exige FL27 cerrado</span>`}
   </div>${allowMM ? `<p class="xp-mainmenu-warn">${esc(MAIN_MENU_WARN_SHORT)}</p>` : ''}`;
 
+  const chBonus = Number(xp.challengeBonusXp) || 0;
+  const chPen = Number(xp.challengePenaltyXp) || 0;
+  const agBonus = Number(xp.agentBonusXp) || 0;
+  const agPen = Number(xp.agentPenaltyXp) || 0;
+  const agNet = Number(xp.agentNetXp) || (agBonus - agPen);
+  const subParts = [];
+  if (chBonus > 0) subParts.push(`+${fmtNum(chBonus)} retos`);
+  if (chPen > 0) subParts.push(`−${fmtNum(chPen)} exigente`);
+  if (agBonus > 0 || agPen > 0) subParts.push(`${agNet >= 0 ? '+' : '−'}${fmtNum(Math.abs(agNet))} agentes`);
+
   return scCard('Progresión XP · Mejorar atributos', `
     ${modeBarHtml}
     ${mainMenuBarHtml}
     <div class="sc-tiles four xp-tiles">
       <div class="sc-tile"><small>Media estimada</small><b class="xp-ovr">${ovrHtml}</b></div>
       <div class="sc-tile xp-tile-gold"><small>XP disponible</small><b>${fmtNum(xp.available)} XP</b></div>
-      <div class="sc-tile"><small>XP ganada (${xp.matchesCount} PJ)</small><b>${fmtNum(xp.earned)} XP</b></div>
+      <div class="sc-tile"><small>XP ganada (${xp.matchesCount} PJ)</small><b>${fmtNum(xp.earned)} XP</b>${subParts.length ? `<em class="xp-bonus-sub">${esc(subParts.join(' · '))}</em>` : ''}</div>
       <div class="sc-tile"><small>XP gastada</small><b>${fmtNum(xp.spent + xp.pendingCost)} XP</b></div>
     </div>
     ${pendingBanner}
@@ -8015,7 +8185,9 @@ function xpProgressionCard(s) {
     <details class="xp-details">
       <summary>Cómo se gana XP, escalado por media y últimos partidos</summary>
       <p class="sc-fine"><strong>Modo activo (${esc(activeMode.label)}):</strong> Ganancia <b>${fmtMult(activeMode.gainMult)}×</b> · Coste de atributos y habilidades <b>${fmtMult(activeMode.costMult)}×</b>. Al cambiar de modo se recalculan los costes pendientes y el saldo compartido.</p>
-      <p class="sc-fine"><strong>Ganancia base por partido:</strong> Titular +25 XP · Suplente +15 XP · Gol +50 XP (+40 hat-trick) · Asistencia +35 XP · Nota ≥ 6,0: +(nota − 5,5) × 30 XP · MVP +40 XP.</p>
+      <p class="sc-fine"><strong>Ganancia base por partido:</strong> Titular +25 XP · Suplente +15 XP · Gol +50 XP (+40 hat-trick) · Asistencia +35 XP · Nota ≥ 6,0: +(nota − 5,5) × 30 XP · MVP +40 XP. Los partidos clave multiplican esta ganancia por ×2 (con nota ≥ 6,0).</p>
+      ${chBonus > 0 || chPen > 0 ? `<p class="sc-fine"><strong>Retos:</strong> ${chBonus > 0 ? `+${fmtNum(chBonus)} XP por retos cumplidos` : ''}${chBonus > 0 && chPen > 0 ? ' · ' : ''}${chPen > 0 ? `−${fmtNum(chPen)} XP por modo exigente` : ''}.</p>` : ''}
+      ${agBonus > 0 || agPen > 0 ? `<p class="sc-fine"><strong>Mercado y Representantes:</strong> ${agBonus > 0 ? `+${fmtNum(agBonus)} XP por operaciones validadas` : ''}${agBonus > 0 && agPen > 0 ? ' · ' : ''}${agPen > 0 ? `−${fmtNum(agPen)} XP por rupturas/vetos` : ''} (neto ${agNet >= 0 ? '+' : '−'}${fmtNum(Math.abs(agNet))} XP).</p>` : ''}
       <p class="sc-fine"><strong>Escalado de coste:</strong> Cuanto más alta es tu media (OVR) y el atributo, más XP cuesta cada +1 (aprox. ~100 XP con media 70, ~170 XP con media 75, ~310 XP con media 80, ~575 XP con media 85, ~1.130 XP con media 90 en modo Normal).</p>
       <h5 class="xp-sub">Últimos partidos puntuados</h5>
       ${recentHtml}
@@ -9756,6 +9928,79 @@ async function mkAccept(club, { forceArcade = false } = {}) {
   }
 }
 
+function mkRepairScheduleConfirmCopy() {
+  return 'Reconstruye el calendario de partidos (BAL_SCHEDULE) y alinea los punteros de tu partida con tu club actual y tu selección nacional, sin cambiar de club ni requerir un mercado abierto.\n\n'
+    + '• Útil si un traspaso previo no actualizó los partidos del calendario en Football Life 2027.\n'
+    + (settings?.allowMainMenuSave
+      ? `• ⚠️ ${MAIN_MENU_WARN_SHORT}\n`
+      : '• Football Life 2027 debe estar CERRADO.\n')
+    + '• Se creará una copia de seguridad automática (repair-schedule) antes de guardar.\n\n'
+    + '¿Reparar el calendario del club actual?';
+}
+
+let rgRepairFeedback = null;
+
+async function runRepairTransferSchedule({ fromSettings = false } = {}) {
+  if (mkBusy) return;
+  if (!live?.repairTransferSchedule) {
+    const errFeedback = { kind: 'err', title: 'Función no disponible', body: 'Reinicia la aplicación para cargar la reparación de calendario.' };
+    if (fromSettings) rgRepairFeedback = errFeedback;
+    else mkFeedback = errFeedback;
+    render();
+    return;
+  }
+  const ok = await kConfirm({
+    title: 'Reparar calendario del club actual',
+    body: mkRepairScheduleConfirmCopy(),
+    ok: 'Reparar calendario',
+    cancel: 'Cancelar',
+  });
+  if (!ok) return;
+
+  mkBusy = true;
+  if (fromSettings) rgRepairFeedback = null;
+  else mkFeedback = null;
+  render();
+
+  try {
+    const res = await live.repairTransferSchedule();
+    if (res?.state) state = res.state;
+    mkClubsCache = { key: null, clubs: [], leagues: [], loading: false, error: null };
+    chCache = { key: null, data: null, loading: null, error: null };
+    const info = res?.result || res || {};
+    const clubLabel = info.clubName || state?.snapshot?.club?.name || 'Club actual';
+    const schedCount = Number.isFinite(Number(info.scheduledMatches)) ? Number(info.scheduledMatches) : null;
+    const parts = [
+      `Club alineado: ${clubLabel}.`,
+      schedCount != null ? `Partidos programados en calendario: ${schedCount}.` : null,
+      info.ntName ? `Selección preservada: ${info.ntName}.` : null,
+      info.backup ? `Copia de seguridad: ${info.backup}.` : null,
+    ].filter(Boolean);
+    const okFeedback = {
+      kind: 'ok',
+      title: `Calendario reparado: ${clubLabel}`,
+      body: parts.join(' '),
+    };
+    if (fromSettings) rgRepairFeedback = okFeedback;
+    else mkFeedback = okFeedback;
+    toast(`Calendario reparado para ${clubLabel}.`);
+  } catch (err) {
+    const msg = err?.message || String(err);
+    const needsClose = /cerr|ferm|running|abierto|ouvert|proceso|fl20|pes20/i.test(msg);
+    const errFeedback = {
+      kind: 'err',
+      title: needsClose ? 'Cierra Football Life 2027 primero' : 'No se pudo reparar el calendario',
+      body: needsClose ? `${msg} Cierra el juego por completo, espera unos segundos y vuelve a intentarlo.` : msg,
+    };
+    if (fromSettings) rgRepairFeedback = errFeedback;
+    else mkFeedback = errFeedback;
+    toast(errFeedback.title, true);
+  } finally {
+    mkBusy = false;
+    if (current === 'market' || current === 'settings') render();
+  }
+}
+
 function mkRenderArcadeList(root, clubsAll, ws) {
   const box = root.querySelector('#mk-arcade-results');
   const countEl = root.querySelector('#mk-arcade-count');
@@ -9774,21 +10019,30 @@ function mkRenderArcadeList(root, clubsAll, ws) {
     box.innerHTML = `<div class="xps-empty">No se encontraron clubes que coincidan con la búsqueda.</div>`;
     return;
   }
-  box.innerHTML = `<div class="mk-arcade-grid">${shown.map((c) => `<article class="mk-arcade-card">
+  box.innerHTML = `<div class="mk-arcade-grid">${shown.map((c) => {
+    const full = Boolean(c.isFull || Number(c.rosterCount) >= 40);
+    const countTxt = Number.isFinite(Number(c.rosterCount)) ? `${c.rosterCount}/40` : '40/40';
+    const disabled = mkBusy || !ws.open || full;
+    const btnLabel = full ? 'Plantilla llena' : (ws.open ? 'Forzar fichaje en FL27' : 'Mercado cerrado');
+    return `<article class="mk-arcade-card${full ? ' is-full' : ''}">
     <div class="mk-arcade-club">
       ${mkCrestHtml(c.clubName, c.emblem, 'mk-crest')}
       <div>
         <b>${esc(c.clubName || 'Club')}</b>
-        <small>${esc(c.league || 'Liga')}</small>
+        <div class="mk-arcade-club-meta">
+          <small>${esc(c.league || 'Liga')}</small>
+          ${full ? `<span class="mk-chip warn">Plantilla llena (${esc(countTxt)})</span>` : (Number.isFinite(Number(c.rosterCount)) ? `<small>· ${esc(countTxt)}</small>` : '')}
+        </div>
       </div>
     </div>
-    <button type="button" class="btn ${ws.open ? 'primary' : ''} mk-arcade-btn" data-mkforce="${esc(c.clubRef)}"${mkBusy || !ws.open ? ' disabled' : ''}>${ws.open ? 'Forzar fichaje en FL27' : 'Mercado cerrado'}</button>
-  </article>`).join('')}</div>${filtered.length > limit ? `<p class="mk-arcade-more">Mostrando ${limit} de ${filtered.length} clubes. Refina tu búsqueda o filtra por liga.</p>` : ''}`;
+    <button type="button" class="btn ${ws.open && !full ? 'primary' : ''} mk-arcade-btn" data-mkforce="${esc(c.clubRef)}"${disabled ? ' disabled' : ''}${full ? ' title="Este club alcanzó el máximo de 40 jugadores en Football Life 2027"' : ''}>${btnLabel}</button>
+  </article>`;
+  }).join('')}</div>${filtered.length > limit ? `<p class="mk-arcade-more">Mostrando ${limit} de ${filtered.length} clubes. Refina tu búsqueda o filtra por liga.</p>` : ''}`;
   const byRef = new Map(shown.map((c) => [String(c.clubRef), c]));
   box.querySelectorAll('[data-mkforce]').forEach((b) => {
     b.onclick = () => {
       const club = byRef.get(String(b.dataset.mkforce));
-      if (club) mkAccept(club, { forceArcade: true });
+      if (club && !club.isFull && !(Number(club.rosterCount) >= 40)) mkAccept(club, { forceArcade: true });
     };
   });
 }
@@ -10025,6 +10279,13 @@ function renderMarket(page) {
     </header>
     ${modeBarHtml}
     ${windowBannerHtml}
+    <div class="mk-repair-bar">
+      <div class="mk-repair-info">
+        <b>Reparación rápida de calendario</b>
+        <span>Si un traspaso previo dejó el calendario de FL27 sin actualizar, alinea los partidos y punteros con tu club actual en cualquier mes (con copia automática).</span>
+      </div>
+      <button type="button" class="btn" id="mk-repair-schedule"${mkBusy ? ' disabled' : ''}>${hi('repost')}<span>${mkBusy ? 'Procesando…' : 'Reparar calendario del club actual'}</span></button>
+    </div>
     ${mainMenuWarnHtml()}
     ${feedbackHtml}
     ${transferMode === 'arcade' ? arcadeHtml : `${scoutingHtml}${metaNote}${realistHtml}`}
@@ -10039,6 +10300,8 @@ function renderMarket(page) {
   });
   const closeBtn = page.querySelector('#mk-banner-close');
   if (closeBtn) closeBtn.onclick = () => { mkFeedback = null; render(); };
+  const repairBtn = page.querySelector('#mk-repair-schedule');
+  if (repairBtn) repairBtn.onclick = () => runRepairTransferSchedule({ fromSettings: false });
   const refreshBtn = page.querySelector('#mk-refresh');
   if (refreshBtn) refreshBtn.onclick = mkRefresh;
   const emptyRefresh = page.querySelector('#mk-empty-refresh');
@@ -10063,6 +10326,1564 @@ function renderMarket(page) {
         mkRenderArcadeList(page, mkClubsCache.clubs, ws);
       };
     }
+  }
+}
+
+// ---------- Vista: Retos y Partidos Clave ----------
+let chCache = { key: null, data: null, loading: null, error: null };
+let chBusy = false;
+let chShowAllUpcoming = false;
+
+function chCacheKey() {
+  if (!state?.careerId) return null;
+  const s = state.snapshot;
+  const kfCount = Object.keys(state.keyFixtures || {}).length;
+  const chEval = state.challenges?.lastEvalDate || '';
+  const aff = state.lifeHub?.pendingSaveEffects?.affectionDelta || 0;
+  const strict = settings?.strictChallengeMode ? 1 : 0;
+  const lifeFx = settings?.lifeSaveEffects ? 1 : 0;
+  const apps = s?.stats?.total?.apps || 0;
+  return `${state.careerId}|${s?.gameDate || ''}|${state.lastSync?.at || state.lastSync?.gameDate || ''}|${apps}|${kfCount}|${chEval}|${aff}|${strict}|${lifeFx}`;
+}
+
+function normalizeChallengesData(res, prev = null) {
+  if (!res || typeof res !== 'object') return prev;
+  if (res.state) state = res.state;
+  const prevData = prev || {};
+  if (res.keyFixtures || res.challenges) {
+    return {
+      keyFixtures: res.keyFixtures || prevData.keyFixtures || { nextKeyFixture: null, upcomingFixtures: [], recentKeyFixtures: [], config: null },
+      challenges: res.challenges || prevData.challenges || { activeMonthly: [], activeAnnual: [], history: [], monthMeta: {}, strictMode: Boolean(settings?.strictChallengeMode), stats: {} },
+      config: res.config || res.keyFixtures?.config || res.challenges?.config || prevData.config || null,
+      pendingSaveEffects: res.pendingSaveEffects !== undefined ? res.pendingSaveEffects : (state?.lifeHub?.pendingSaveEffects || null),
+      settings: res.settings || prevData.settings || null,
+    };
+  }
+  if ('upcomingFixtures' in res || 'nextKeyFixture' in res) {
+    return {
+      ...prevData,
+      keyFixtures: res,
+      config: res.config || prevData.config || null,
+      pendingSaveEffects: state?.lifeHub?.pendingSaveEffects ?? prevData.pendingSaveEffects ?? null,
+    };
+  }
+  return prevData;
+}
+
+function chLoadData() {
+  const key = chCacheKey();
+  if (!key || !live?.getKeyFixturesView) return null;
+  if (chCache.key === key && chCache.data) return chCache.data;
+  if (!chCache.loading) {
+    const p = live.getKeyFixturesView().then((res) => {
+      if (chCacheKey() !== key) {
+        if (chCache.loading === p) chCache.loading = null;
+        return;
+      }
+      const normalized = res ? normalizeChallengesData(res, chCache.data) : { empty: true };
+      chCache = { key, data: normalized, loading: null, error: null };
+      if (current === 'challenges') render();
+    }).catch((err) => {
+      if (chCacheKey() !== key) {
+        if (chCache.loading === p) chCache.loading = null;
+        return;
+      }
+      chCache = { key, data: chCache.data, loading: null, error: err?.message || String(err) };
+      if (current === 'challenges') render();
+    });
+    chCache.loading = p;
+  }
+  return chCache.data;
+}
+
+function chResolveLeagueZone(config, leagueName, leagueId) {
+  const comps = config?.competitions || {};
+  let z = null;
+  if (leagueId != null && comps[String(leagueId)]) z = comps[String(leagueId)];
+  else if (leagueName && comps[leagueName]) z = comps[leagueName];
+  else if (leagueName) {
+    const low = leagueName.toLowerCase();
+    const k = Object.keys(comps).find((x) => x.toLowerCase() === low || low.includes(x.toLowerCase()));
+    if (k) z = comps[k];
+  }
+  return z || config?.default || { directPromotion: 3, playoffSpots: 0, relegation: 3 };
+}
+
+function chProgressLabel(c) {
+  if (c.kind === 'season_league_pos') {
+    return `Posición actual: ${ordinal(c.current)} · Objetivo: Top ${c.target}`;
+  }
+  if (c.kind === 'month_avg_rating' || c.kind === 'season_avg_rating') {
+    const cur = Number(c.current || 0).toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const tgt = Number(c.target || 0).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    return `${cur} / ${tgt} (${c.apps || 0}/${c.minApps || 1} PJ)`;
+  }
+  return `${c.current ?? 0} / ${c.target ?? 0}${c.unit ? ` ${c.unit}` : ''}`;
+}
+
+function chChallengeCardHtml(c) {
+  const status = c.status || 'active';
+  const pctVal = Math.max(0, Math.min(100, Math.round(Number(c.progressPct) || 0)));
+  const stLabel = status === 'completed' ? 'Completado ✓' : status === 'failed' ? 'Fallado ✕' : 'En curso';
+  const stCls = status === 'completed' ? 'win' : status === 'failed' ? 'loss' : '';
+  const aff = Number(c.affectionDelta) || 0;
+  return `<article class="ch-item is-${esc(status)}">
+    <div class="ch-item-top">
+      <h3>${esc(c.title || 'Reto')}</h3>
+      <span class="ch-status ${stCls}">${stLabel}</span>
+    </div>
+    ${c.description ? `<p class="ch-item-desc">${esc(c.description)}</p>` : ''}
+    <div class="ch-prog">
+      <div class="ch-prog-row">
+        <span>${esc(chProgressLabel(c))}</span>
+        <b>${pctVal}%</b>
+      </div>
+      <div class="ch-bar"><i class="ch-bar-fill" data-w="${pctVal}"></i></div>
+    </div>
+    <div class="ch-rewards">
+      ${c.xpReward ? `<span class="ch-xp-pill">+${fmtNum(c.xpReward)} XP</span>` : ''}
+      ${aff > 0 ? `<span class="ch-coach-pill">+${aff} Relación técnico</span>` : ''}
+    </div>
+    ${c.headline ? `<p class="ch-headline">${esc(c.headline)}</p>` : ''}
+  </article>`;
+}
+
+function openCompetitionConfigModal(config, snapshot) {
+  const existing = document.querySelector('.ch-modal-back');
+  if (existing) existing.remove();
+  const baseCfg = JSON.parse(JSON.stringify(config || {
+    default: { directPromotion: 3, playoffSpots: 0, relegation: 3 },
+    competitions: {},
+    rivalries: [],
+    rules: { tableGapPts: 3, tableGapPos: 2, finalStretchRounds: 6, keyMultiplier: 2, minRatingForMultiplier: 6.0 },
+  }));
+  baseCfg.default ||= { directPromotion: 3, playoffSpots: 0, relegation: 3 };
+  baseCfg.competitions ||= {};
+  baseCfg.rivalries ||= [];
+
+  const myLeague = snapshot?.league?.name || '';
+  const compNames = [...new Set([
+    ...(myLeague ? [myLeague] : []),
+    ...Object.keys(baseCfg.competitions),
+  ])];
+  let selectedComp = myLeague || compNames[0] || '__default__';
+  if (selectedComp !== '__default__' && !baseCfg.competitions[selectedComp]) {
+    const matched = chResolveLeagueZone(baseCfg, selectedComp, snapshot?.league?.id);
+    baseCfg.competitions[selectedComp] = { ...matched };
+  }
+
+  const knownClubs = [...new Set([
+    ...(snapshot?.table || []).map((r) => r.team),
+    ...(snapshot?.fixtures || []).flatMap((f) => [f.home, f.away]),
+    ...Object.values(state?.clubPages || {}).filter((p) => !p.kind).map((p) => p.name),
+  ].filter(Boolean))].sort((a, b) => a.localeCompare(b, locale()));
+
+  const box = document.createElement('div');
+  box.className = 'k-modal-back ch-modal-back';
+
+  const paintModal = () => {
+    const zone = selectedComp === '__default__'
+      ? baseCfg.default
+      : (baseCfg.competitions[selectedComp] || baseCfg.default);
+    const compOpts = [
+      ...compNames.map((n) => `<option value="${esc(n)}"${n === selectedComp ? ' selected' : ''}>${esc(n)}${n === myLeague ? ' (tu liga actual)' : ''}</option>`),
+      `<option value="__default__"${selectedComp === '__default__' ? ' selected' : ''}>Por defecto (otras ligas)</option>`,
+    ].join('');
+    const rivRows = baseCfg.rivalries.length
+      ? baseCfg.rivalries.map((r, idx) => `<div class="ch-riv-row">
+          <span><b>${esc(r.name)}</b> · ${esc(r.clubA)} vs ${esc(r.clubB)}</span>
+          <button type="button" class="xps-mini-btn danger" data-chrivdel="${idx}">Quitar</button>
+        </div>`).join('')
+      : `<p class="fineprint">Sin rivalidades personalizadas registradas.</p>`;
+
+    box.innerHTML = `<div class="k-modal ch-modal" role="dialog" aria-modal="true" aria-labelledby="ch-modal-title">
+      <p class="k-eyebrow">config_competiciones.json</p>
+      <h2 id="ch-modal-title">Configurar derbis y zonas de liga</h2>
+      <div class="ch-modal-sec">
+        <h3>Zonas de clasificación y descenso</h3>
+        <label class="ch-field"><span>Competición</span><select id="ch-cfg-comp">${compOpts}</select></label>
+        <div class="ch-zone-grid">
+          <label class="ch-field"><span>Ascenso directo</span><input type="number" min="0" max="10" id="ch-cfg-prom" value="${Number(zone.directPromotion) || 0}"></label>
+          <label class="ch-field"><span>Plazas playoff</span><input type="number" min="0" max="12" id="ch-cfg-po" value="${Number(zone.playoffSpots) || 0}"></label>
+          <label class="ch-field"><span>Descenso</span><input type="number" min="0" max="10" id="ch-cfg-rel" value="${Number(zone.relegation) || 0}"></label>
+        </div>
+      </div>
+      <div class="ch-modal-sec">
+        <h3>Derbis y rivalidades personalizadas (${baseCfg.rivalries.length})</h3>
+        <div class="ch-riv-list">${rivRows}</div>
+        <datalist id="ch-clubs-dl">${knownClubs.map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
+        <div class="ch-riv-add">
+          <label class="ch-field"><span>Nombre del derbi</span><input type="text" id="ch-riv-name" placeholder="ej. Derbi Asturiano" maxlength="80"></label>
+          <label class="ch-field"><span>Club A</span><input type="text" id="ch-riv-a" list="ch-clubs-dl" placeholder="${esc(snapshot?.club?.name || 'Club A')}" maxlength="80"></label>
+          <label class="ch-field"><span>Club B</span><input type="text" id="ch-riv-b" list="ch-clubs-dl" placeholder="Rival" maxlength="80"></label>
+          <button type="button" class="btn" id="ch-riv-add-btn">Añadir</button>
+        </div>
+      </div>
+      <div class="k-modal-actions">
+        <button type="button" class="k-btn k-btn-ghost" id="ch-cfg-cancel">Cancelar</button>
+        <button type="button" class="k-btn" id="ch-cfg-save">Guardar cambios</button>
+      </div>
+    </div>`;
+
+    const syncZoneInputs = () => {
+      const target = selectedComp === '__default__'
+        ? baseCfg.default
+        : (baseCfg.competitions[selectedComp] ||= { ...baseCfg.default });
+      target.directPromotion = Math.max(0, Math.min(10, Math.round(Number($('#ch-cfg-prom', box)?.value) || 0)));
+      target.playoffSpots = Math.max(0, Math.min(12, Math.round(Number($('#ch-cfg-po', box)?.value) || 0)));
+      target.relegation = Math.max(0, Math.min(10, Math.round(Number($('#ch-cfg-rel', box)?.value) || 0)));
+    };
+
+    $('#ch-cfg-comp', box).onchange = (ev) => {
+      syncZoneInputs();
+      selectedComp = ev.target.value;
+      paintModal();
+    };
+    $('#ch-cfg-prom', box).oninput = syncZoneInputs;
+    $('#ch-cfg-po', box).oninput = syncZoneInputs;
+    $('#ch-cfg-rel', box).oninput = syncZoneInputs;
+
+    box.querySelectorAll('[data-chrivdel]').forEach((b) => {
+      b.onclick = () => {
+        syncZoneInputs();
+        baseCfg.rivalries.splice(Number(b.dataset.chrivdel), 1);
+        paintModal();
+      };
+    });
+
+    $('#ch-riv-add-btn', box).onclick = () => {
+      syncZoneInputs();
+      const name = $('#ch-riv-name', box).value.trim();
+      const clubA = $('#ch-riv-a', box).value.trim();
+      const clubB = $('#ch-riv-b', box).value.trim();
+      if (!name || !clubA || !clubB) {
+        toast('Indica nombre del derbi, Club A y Club B.', true);
+        return;
+      }
+      if (clubA.toLowerCase() === clubB.toLowerCase()) {
+        toast('Club A y Club B deben ser diferentes.', true);
+        return;
+      }
+      baseCfg.rivalries.push({ name, clubA, clubB });
+      paintModal();
+    };
+
+    const close = () => {
+      document.removeEventListener('keydown', onKey, true);
+      box.remove();
+    };
+    $('#ch-cfg-cancel', box).onclick = close;
+    $('#ch-cfg-save', box).onclick = async () => {
+      syncZoneInputs();
+      const saveBtn = $('#ch-cfg-save', box);
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Guardando…';
+      try {
+        const res = await live.saveCompetitionConfig(baseCfg);
+        chCache = { key: chCacheKey(), data: normalizeChallengesData(res, chCache.data), loading: null, error: null };
+        close();
+        toast('Configuración de derbis y zonas de liga guardada.');
+        if (current === 'challenges') render();
+      } catch (err) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Guardar cambios';
+        toast(err?.message || 'No se pudo guardar la configuración.', true);
+      }
+    };
+  };
+
+  const onKey = (ev) => {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      document.removeEventListener('keydown', onKey, true);
+      box.remove();
+    }
+  };
+  document.addEventListener('keydown', onKey, true);
+  box.onclick = (ev) => {
+    if (ev.target === box) {
+      document.removeEventListener('keydown', onKey, true);
+      box.remove();
+    }
+  };
+  document.body.appendChild(box);
+  paintModal();
+}
+
+function renderChallenges(page) {
+  if (!state?.snapshot) { page.innerHTML = needSync(); return; }
+  const s = state.snapshot;
+  const data = chLoadData();
+
+  if (!data || data.empty) {
+    page.innerHTML = `<div class="ch-wrap">
+      <header class="ch-head">
+        <div class="ch-head-id">
+          ${mkCrestHtml(s.club?.name, null, 'mk-head-crest')}
+          <div>
+            <h1>Retos y Partidos Clave</h1>
+            <p>${esc(s.player?.name || 'Jugador')} · ${esc(s.club?.name || '')}</p>
+          </div>
+        </div>
+      </header>
+      <div class="ch-card"><p class="fineprint">${chCache.error ? `Error al cargar: ${esc(chCache.error)}` : data?.empty ? 'Pulsa Sincronizar para inicializar los retos y partidos clave de tu carrera.' : 'Cargando retos y partidos clave…'}</p></div>
+    </div>`;
+    return;
+  }
+
+  const kfView = data.keyFixtures || { nextKeyFixture: null, upcomingFixtures: [], recentKeyFixtures: [] };
+  const chView = data.challenges || { activeMonthly: [], activeAnnual: [], history: [], monthMeta: {}, strictMode: Boolean(settings?.strictChallengeMode), stats: {} };
+  const config = data.config || kfView.config || chView.config || null;
+  const pSfx = data.pendingSaveEffects || state?.lifeHub?.pendingSaveEffects || { affectionDelta: 0, formArrowDelta: 0, reasons: [] };
+  const affDelta = Number(pSfx.affectionDelta) || 0;
+  const formDelta = Number(pSfx.formArrowDelta) || 0;
+  const hasPendingSfx = affDelta !== 0 || formDelta !== 0;
+
+  const sfxParts = [];
+  if (affDelta !== 0) sfxParts.push(`Relación técnico ${affDelta > 0 ? '+' : ''}${affDelta}`);
+  if (formDelta !== 0) sfxParts.push(`Forma ${formDelta > 0 ? '+' : ''}${formDelta}`);
+  const sfxReasons = Array.isArray(pSfx.reasons) ? pSfx.reasons.filter(Boolean) : [];
+
+  const sfxBarHtml = hasPendingSfx ? `<section class="ch-sfx-bar${affDelta < 0 ? ' is-neg' : ''}" role="status">
+    <div class="ch-sfx-info">
+      <div class="ch-sfx-top">
+        <span class="mk-chip ${affDelta < 0 ? 'warn' : 'gold'}">Relación técnico en cola</span>
+        <h3>${esc(sfxParts.join(' · '))}</h3>
+      </div>
+      ${sfxReasons.length ? `<p class="ch-sfx-reasons">${esc(sfxReasons.join(' · '))}</p>` : ''}
+      <p class="fineprint">Requiere Football Life 2027 cerrado. Copia de seguridad automática antes de escribir.</p>
+    </div>
+    <div class="ch-sfx-acts">
+      <button type="button" class="btn primary" id="ch-sfx-apply"${chBusy ? ' disabled' : ''}>Escribir en la partida</button>
+      <button type="button" class="btn" id="ch-sfx-dismiss"${chBusy ? ' disabled' : ''}>Descartar</button>
+    </div>
+  </section>` : '';
+
+  const myClub = s.club?.name || '';
+  const nextKf = kfView.nextKeyFixture;
+  const upcoming = Array.isArray(kfView.upcomingFixtures) ? kfView.upcomingFixtures : [];
+
+  let heroHtml;
+  if (nextKf) {
+    const isHome = nextKf.home === myClub;
+    const opp = isHome ? nextKf.away : nextKf.home;
+    const reasonsHtml = (nextKf.reasons || []).map((r) => `<span class="mk-chip gold">${esc(r)}</span>`).join('');
+    heroHtml = `<section class="ch-hero">
+      <div class="ch-hero-top">
+        <div class="ch-hero-kicker">
+          <span class="ch-kicker">Próximo partido clave</span>
+          <span class="ch-x2-badge">XP ×${Number(nextKf.multiplier) || 2}</span>
+          ${nextKf.major ? '<span class="mk-chip win">Gran cita</span>' : ''}
+          <span class="mk-chip">${isHome ? 'Local' : 'Visitante'}</span>
+        </div>
+        <button type="button" class="btn ch-toggle-btn" data-chtoggle="${esc(nextKf.key)}" data-chforce="0"${chBusy ? ' disabled' : ''}>Quitar marca clave</button>
+      </div>
+      <div class="ch-hero-match">
+        <div class="ch-hero-side home${nextKf.home === myClub ? ' is-me' : ''}"><b>${esc(nextKf.home)}</b>${mkCrestHtml(nextKf.home, null, 'mk-crest')}</div>
+        <span class="ch-hero-vs">VS</span>
+        <div class="ch-hero-side away${nextKf.away === myClub ? ' is-me' : ''}">${mkCrestHtml(nextKf.away, null, 'mk-crest')}<b>${esc(nextKf.away)}</b></div>
+      </div>
+      <div class="ch-hero-meta">
+        <span><b>${esc(fmtDate(nextKf.date, { weekday: 'long', day: 'numeric', month: 'long' }))}</b></span>
+        <span>${esc(gzShort(nextKf.competition || 'Competición'))}${nextKf.round ? ` · Jornada ${nextKf.round}` : ''}</span>
+        <span>Rival: <b>${esc(opp)}</b></span>
+        ${nextKf.venue ? `<span>${esc(nextKf.venue)}</span>` : ''}
+      </div>
+      ${reasonsHtml ? `<div class="ch-reasons">${reasonsHtml}</div>` : ''}
+      ${nextKf.headline ? `<div class="ch-headline">${esc(nextKf.headline)}</div>` : ''}
+    </section>`;
+  } else {
+    const firstUp = upcoming[0];
+    heroHtml = `<section class="ch-hero is-empty">
+      <div class="ch-hero-top">
+        <div class="ch-hero-kicker">
+          <span class="ch-kicker">Próximo partido clave</span>
+          <span class="mk-chip">Ninguno detectado</span>
+        </div>
+        ${firstUp ? `<button type="button" class="btn primary ch-toggle-btn" data-chtoggle="${esc(firstUp.key)}" data-chforce="1"${chBusy ? ' disabled' : ''}>Marcar próximo partido (XP ×2)</button>` : ''}
+      </div>
+      <p class="fineprint">${firstUp ? `Siguiente encuentro: <b>${esc(firstUp.home)} vs ${esc(firstUp.away)}</b> (${esc(shortDate(firstUp.date))} · ${esc(gzShort(firstUp.competition))}). Puedes marcarlo manualmente abajo si es una ronda de copa o partido especial.` : 'No hay próximos partidos pendientes en el calendario actual.'}</p>
+    </section>`;
+  }
+
+  const upShown = chShowAllUpcoming ? upcoming.slice(0, 30) : upcoming.slice(0, 8);
+  const upcomingHtml = `<section class="ch-card">
+    <div class="ch-card-head">
+      <div>
+        <h2>Próximos partidos · Marcado rápido (XP ×2)</h2>
+        <span class="ch-card-sub">Marca o desmarca manualmente cualquier encuentro (útil en eliminatorias de copa poco frecuentes).</span>
+      </div>
+      ${upcoming.length > 8 ? `<button type="button" class="btn ch-toggle-btn" id="ch-up-more">${chShowAllUpcoming ? 'Ver menos' : `Ver todos (${upcoming.length})`}</button>` : ''}
+    </div>
+    ${upShown.length ? `<div class="ch-upcoming-list">${upShown.map((f) => {
+      const isHome = f.home === myClub;
+      const keyBadge = f.isKey ? `<span class="ch-x2-badge">XP ×${Number(f.multiplier) || 2}</span>` : '';
+      const rChips = (f.reasons || []).slice(0, 2).map((r) => `<span class="mk-chip">${esc(r)}</span>`).join('');
+      return `<div class="ch-up-row${f.isKey ? ' is-key' : ''}">
+        <div class="ch-up-date"><b>${esc(shortDate(f.date))}</b><small>${esc(gzShort(f.competition || ''))}${f.round ? ` · J${f.round}` : ''}</small></div>
+        <div class="ch-up-teams">
+          <span class="${f.home === myClub ? 'is-me' : ''}">${esc(f.home)}</span>
+          <small>vs</small>
+          <span class="${f.away === myClub ? 'is-me' : ''}">${esc(f.away)}</span>
+          <span class="mk-chip">${isHome ? 'Local' : 'Visitante'}</span>
+        </div>
+        <div class="ch-up-tags">${keyBadge}${rChips}</div>
+        <button type="button" class="btn ${f.isKey ? '' : 'primary'} ch-toggle-btn" data-chtoggle="${esc(f.key)}" data-chforce="${f.isKey ? '0' : '1'}"${chBusy ? ' disabled' : ''}>${f.isKey ? 'Quitar clave' : 'Marcar clave (×2)'}</button>
+      </div>`;
+    }).join('')}</div>` : `<p class="fineprint">Sin partidos próximos en el calendario de la partida.</p>`}
+  </section>`;
+
+  const monthMeta = chView.monthMeta || {};
+  const activeMonthly = Array.isArray(chView.activeMonthly) ? chView.activeMonthly : [];
+  const monthLabel = monthMeta.month ? monthYear(monthMeta.month) : 'Mes actual';
+  const monthlyHtml = `<section class="ch-card">
+    <div class="ch-card-head">
+      <div>
+        <h2>Retos del mes</h2>
+        <span class="ch-card-sub">${esc(monthLabel)}</span>
+      </div>
+      <span class="mk-chip gold">${Number(monthMeta.daysLeft) || 0} día(s) · ${Number(monthMeta.matchesLeft) || 0} PJ restantes</span>
+    </div>
+    ${activeMonthly.length ? `<div class="ch-list">${activeMonthly.map(chChallengeCardHtml).join('')}</div>` : `<p class="fineprint">No hay retos mensuales activos (sin partidos restantes este mes o sincroniza al inicio del próximo mes).</p>`}
+  </section>`;
+
+  const activeAnnual = Array.isArray(chView.activeAnnual) ? chView.activeAnnual : [];
+  const zone = chResolveLeagueZone(config, s.league?.name, s.league?.id);
+  const zoneBits = [
+    zone.directPromotion > 0 ? `Ascenso directo: Top ${zone.directPromotion}` : null,
+    zone.playoffSpots > 0 ? `Playoff: ${zone.playoffSpots} plazas` : null,
+    zone.relegation > 0 ? `Descenso: últimos ${zone.relegation}` : null,
+  ].filter(Boolean).join(' · ');
+  const annualHtml = `<section class="ch-card">
+    <div class="ch-card-head">
+      <div>
+        <h2>Retos de la temporada</h2>
+        <span class="ch-card-sub">Temporada ${esc(s.season || '')}${s.league?.name ? ` · ${esc(gzShort(s.league.name))}` : ''}</span>
+      </div>
+      <span class="mk-chip">${activeAnnual.length} objetivo(s)</span>
+    </div>
+    ${zoneBits ? `<div class="ch-zones-bar"><span>Zonas (${esc(gzShort(s.league?.name || 'Liga'))}): <b>${esc(zoneBits)}</b></span></div>` : ''}
+    ${activeAnnual.length ? `<div class="ch-list">${activeAnnual.map(chChallengeCardHtml).join('')}</div>` : `<p class="fineprint">Sincroniza tras iniciar temporada para generar objetivos anuales.</p>`}
+  </section>`;
+
+  const history = Array.isArray(chView.history) ? chView.history : [];
+  const historyHtml = `<section class="ch-card">
+    <div class="ch-card-head">
+      <div>
+        <h2>Historial de retos</h2>
+        <span class="ch-card-sub">Últimos retos completados y cerrados</span>
+      </div>
+      <span class="mk-chip">${history.length} registro(s)</span>
+    </div>
+    ${history.length ? `<div class="ch-hist-list">${history.slice(0, 20).map((h) => {
+      const ok = h.status === 'completed';
+      const xpDelta = Number(h.xpDelta) || 0;
+      const aff = Number(h.affectionDelta) || 0;
+      return `<div class="ch-hist-row">
+        <span class="ch-status ${ok ? 'win' : 'loss'}">${ok ? 'Completado' : 'Fallado'}</span>
+        <div class="ch-hist-main">
+          <b>${esc(h.title || 'Reto')}</b>
+          <small>${esc(h.period || '')} · ${esc(shortDate(h.date))}${h.target != null ? ` · ${h.current ?? 0} / ${h.target}${h.unit ? ` ${h.unit}` : ''}` : ''}</small>
+          ${h.headline ? `<p class="ch-hist-note">${esc(h.headline)}</p>` : ''}
+        </div>
+        <div class="ch-hist-nums">
+          ${xpDelta > 0 ? `<span class="ch-xp-pill">+${fmtNum(xpDelta)} XP</span>` : xpDelta < 0 ? `<span class="ch-coach-pill is-neg">${fmtNum(xpDelta)} XP</span>` : `<span class="mk-chip">0 XP</span>`}
+          ${aff !== 0 ? `<span class="ch-coach-pill${aff < 0 ? ' is-neg' : ''}">${aff > 0 ? '+' : ''}${aff} técnico</span>` : ''}
+        </div>
+      </div>`;
+    }).join('')}</div>` : `<p class="fineprint">Todavía no hay retos cerrados en el historial.</p>`}
+  </section>`;
+
+  const stats = chView.stats || {};
+  const strictOn = Boolean(chView.strictMode ?? settings?.strictChallengeMode);
+
+  page.innerHTML = `<div class="ch-wrap">
+    <header class="ch-head">
+      <div class="ch-head-id">
+        ${mkCrestHtml(myClub, null, 'mk-head-crest')}
+        <div>
+          <h1>Retos y Partidos Clave</h1>
+          <p>${esc(s.player?.name || 'Jugador')} · ${esc(myClub)}${s.league?.name ? ` (${esc(gzShort(s.league.name))})` : ''}${s.gameDate ? ` · ${esc(fmtDate(s.gameDate, { day: 'numeric', month: 'short', year: 'numeric' }))}` : ''}</p>
+          <div class="ch-head-meta">
+            <span class="mk-chip win">${Number(stats.completedCount) || 0} completados</span>
+            <span class="mk-chip gold">+${fmtNum(stats.totalBonusXp || 0)} XP retos</span>
+            ${strictOn ? '<span class="mk-chip warn">Modo exigente activo</span>' : '<span class="mk-chip">Sin penalización al fallar</span>'}
+          </div>
+        </div>
+      </div>
+      <div class="ch-head-acts">
+        <button type="button" class="btn" id="ch-open-config">${hi('cog')}<span>Configurar derbis y zonas de liga</span></button>
+      </div>
+    </header>
+    ${sfxBarHtml}
+    ${heroHtml}
+    ${upcomingHtml}
+    <div class="ch-grid">
+      ${monthlyHtml}
+      ${annualHtml}
+    </div>
+    ${historyHtml}
+  </div>`;
+
+  // CSP: aplicar anchos de barras mediante JS (sin style inline en HTML).
+  page.querySelectorAll('[data-w]').forEach((i) => { i.style.width = `${i.dataset.w}%`; });
+
+  const cfgBtn = page.querySelector('#ch-open-config');
+  if (cfgBtn) cfgBtn.onclick = () => openCompetitionConfigModal(config, s);
+
+  const upMoreBtn = page.querySelector('#ch-up-more');
+  if (upMoreBtn) {
+    upMoreBtn.onclick = () => {
+      chShowAllUpcoming = !chShowAllUpcoming;
+      render();
+    };
+  }
+
+  page.querySelectorAll('[data-chtoggle]').forEach((b) => {
+    b.onclick = async () => {
+      if (chBusy || !live?.toggleKeyFixture) return;
+      const matchKey = b.dataset.chtoggle;
+      const forceKey = b.dataset.chforce === '1';
+      chBusy = true;
+      render();
+      try {
+        const res = await live.toggleKeyFixture({ matchKey, forceKey, reason: forceKey ? 'Marcado manual' : '' });
+        chCache = { key: chCacheKey(), data: normalizeChallengesData(res, chCache.data), loading: null, error: null };
+        xpCache = { key: null, data: null, loading: null };
+        toast(forceKey ? 'Partido marcado como clave (XP ×2).' : 'Marca de partido clave retirada.');
+      } catch (err) {
+        toast(err?.message || 'No se pudo actualizar el partido clave.', true);
+      } finally {
+        chBusy = false;
+        if (current === 'challenges') render();
+      }
+    };
+  });
+
+  const sfxApply = page.querySelector('#ch-sfx-apply');
+  if (sfxApply) {
+    sfxApply.onclick = async () => {
+      if (chBusy) return;
+      const bodyText = tr('LifeLegend va appliquer {fx} dans ta sauvegarde (jeu fermé, copie automatique conservée).', { fx: sfxParts.join(' · ') });
+      const ok = await kConfirm({
+        title: tr('Écrire dans la sauvegarde ?'),
+        body: bodyText,
+        ok: tr('Écrire'),
+        cancel: tr('Annuler'),
+      });
+      if (!ok) return;
+      chBusy = true;
+      render();
+      try {
+        const res = await live.applyLifeSaveEffects();
+        if (res?.state) state = res.state;
+        chCache = { key: null, data: null, loading: null, error: null };
+        toast(tr('Effets écrits dans ta sauvegarde.'));
+      } catch (err) {
+        toast(err?.message || 'Error al escribir en la partida.', true);
+      } finally {
+        chBusy = false;
+        if (current === 'challenges') render();
+      }
+    };
+  }
+
+  const sfxDismiss = page.querySelector('#ch-sfx-dismiss');
+  if (sfxDismiss) {
+    sfxDismiss.onclick = async () => {
+      if (chBusy) return;
+      chBusy = true;
+      render();
+      try {
+        const res = await live.dismissLifeSaveEffects();
+        if (res?.state) state = res.state;
+        else if (res && res.careerId) state = res;
+        chCache = { key: null, data: null, loading: null, error: null };
+        toast('Efecto en cola descartado.');
+      } catch (err) {
+        toast(err?.message || 'No se pudo descartar el efecto.', true);
+      } finally {
+        chBusy = false;
+        if (current === 'challenges') render();
+      }
+    };
+  }
+}
+
+// ---------- Vista: Mercado y Representantes ----------
+let agentesCache = { key: null, data: null, loading: null, error: null };
+let agBusy = false;
+let agOfferQuery = '';
+let agValidationResult = null;
+
+const AG_ARCHETYPE_INFO = {
+  nacional: { label: 'Especialista nacional', regions: 'Liga y país actual', pros: 'Prioriza clubes del país con rápida adaptación', risks: 'Sin alcance en ligas extranjeras' },
+  mediterraneo: { label: 'Puente mediterráneo', regions: 'España · Italia · Portugal', pros: 'Saltos fluidos entre ligas latinas', risks: 'No opera en ligas norteñas o exóticas' },
+  norte: { label: 'Red norte / física', regions: 'Inglaterra · Alemania · Francia · Benelux', pros: 'Acceso a campeonatos de ritmo alto', risks: 'No cubre Iberia/Italia ni mercados exóticos' },
+  minutos: { label: 'Arquitecto de minutos', regions: 'Entorno cercano / compatible', pros: '+200 XP extra en fichaje compatible con tu puesto', risks: 'Descarta destinos con poco espacio táctico' },
+  comercial: { label: 'Comercial / oportunista', regions: 'Incluye ligas secundarias / exóticas', pros: 'Único perfil que abre Arabia, Turquía, Rusia, MLS, Bélgica', risks: 'Posible impacto de reputación si el salto es cuestionado' },
+};
+
+function agentesCacheKey() {
+  if (!state?.careerId) return null;
+  const s = state.snapshot;
+  const st = s?.stats?.total || {};
+  const ma = state.mercadoAgentes || {};
+  const aff = state.lifeHub?.pendingSaveEffects?.affectionDelta || 0;
+  return `${state.careerId}|${s?.gameDate || ''}|${state.lastSync?.at || state.lastSync?.gameDate || ''}|${st.apps || 0}:${st.goals || 0}:${st.assists || 0}|${ma.ovrSource || ''}|${ma.manualOvr ?? ''}|${ma.showcaseBonusEnabled ?? ''}|${ma.activeAgent?.id || ''}|${ma.internalReputation || 0}|${ma.history?.length || 0}|${aff}`;
+}
+
+function agRoleBadgeHtml(rolePrediction, { showWarning = true } = {}) {
+  if (!rolePrediction || !rolePrediction.code) return '';
+  const cls = rolePrediction.code === 'starter'
+    ? 'is-starter'
+    : rolePrediction.code === 'rotation'
+      ? 'is-rotation'
+      : 'is-bench';
+  const diffNum = Number(rolePrediction.diff);
+  const diffTxt = Number.isFinite(diffNum)
+    ? ` (${diffNum > 0 ? `+${diffNum}` : diffNum} vs XI)`
+    : '';
+  const warnHtml = showWarning && rolePrediction.code === 'bench_risk'
+    ? `<p class="ag-role-warn">Advertencia de rol: tu media queda ${Math.abs(Number.isFinite(diffNum) ? diffNum : 0)} pts por debajo del XI titular; riesgo alto de banquillo.</p>`
+    : '';
+  return `<div class="ag-role-wrap">
+    <span class="ag-role-badge ${cls}">Previsión de rol: ${esc(rolePrediction.label || rolePrediction.code)}${esc(diffTxt)}</span>
+    ${warnHtml}
+  </div>`;
+}
+
+function agClubLevelChipsHtml(item) {
+  if (!item) return '';
+  const hasMedia = item.mediaXI != null && item.mediaXI !== '';
+  const hasNota = item.notaEquipo != null && item.notaEquipo !== '';
+  const src = item.levelSource || '';
+  const scoutTag = item.scoutingTag ? String(item.scoutingTag) : '';
+  if (!hasMedia && !hasNota && !src && !scoutTag) return '';
+  return `<div class="ag-dest-meta">
+    ${scoutTag ? `<span class="ag-scouting-tag${scoutTag.toLowerCase().includes('opta') ? ' is-opta' : ''}">${esc(scoutTag)}</span>` : ''}
+    ${hasMedia ? `<span class="mk-chip">Media XI: ${esc(String(item.mediaXI))}</span>` : ''}
+    ${hasNota ? `<span class="mk-chip">Nota club: ${esc(String(item.notaEquipo))}/100</span>` : ''}
+    ${src ? `<span class="mk-chip">Fuente: ${esc(src)}</span>` : ''}
+  </div>`;
+}
+
+function openClubLevelsModal(clubLevelsConfig, playableClubs, snapshot) {
+  const existing = document.querySelector('.ch-modal-back');
+  if (existing) existing.remove();
+  const cfg = JSON.parse(JSON.stringify(clubLevelsConfig || {}));
+  cfg.escaparateLigaTop5 ||= { enabled: true, maxBonus: 4 };
+  cfg.escalaNotaEquipo = Array.isArray(cfg.escalaNotaEquipo) ? cfg.escalaNotaEquipo : [];
+  cfg.clubs = cfg.clubs && typeof cfg.clubs === 'object' ? { ...cfg.clubs } : {};
+
+  const knownClubs = [];
+  const seenClubNames = new Set();
+  const pushClubOpt = (clubName, clubRef = null, league = '') => {
+    const clean = String(clubName || '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seenClubNames.has(key)) return;
+    seenClubNames.add(key);
+    knownClubs.push({ clubName: clean, clubRef: clubRef != null ? Number(clubRef) : null, league });
+  };
+  if (snapshot?.club?.name) pushClubOpt(snapshot.club.name, snapshot.club.ref ?? null, snapshot.league?.name || '');
+  (Array.isArray(playableClubs) ? playableClubs : []).forEach((c) => pushClubOpt(c.clubName, c.clubRef, c.league));
+  knownClubs.sort((a, b) => a.clubName.localeCompare(b.clubName, locale()));
+
+  const box = document.createElement('div');
+  box.className = 'k-modal-back ch-modal-back';
+
+  const close = () => {
+    document.removeEventListener('keydown', onKey, true);
+    box.remove();
+  };
+  const onKey = (ev) => {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      close();
+    }
+  };
+  document.addEventListener('keydown', onKey, true);
+  box.onclick = (ev) => { if (ev.target === box) close(); };
+
+  const paintModal = () => {
+    const entries = Object.entries(cfg.clubs).sort((a, b) => String(a[1]?.clubName || a[0]).localeCompare(String(b[1]?.clubName || b[0]), locale()));
+    const listHtml = entries.length
+      ? entries.map(([key, c]) => `<div class="ag-cl-row">
+          <div class="ag-cl-name">
+            <b>${esc(c.clubName || key)}</b>
+            <small>${c.note ? esc(c.note) : `Clave: ${esc(key)}${c.clubRef != null ? ` · ref ${c.clubRef}` : ''}`}</small>
+          </div>
+          <input type="number" min="40" max="99" step="0.5" data-agclmedia="${esc(key)}" value="${Number(c.mediaXI) || 70}" aria-label="Media XI de ${esc(c.clubName || key)}">
+          <button type="button" class="xps-mini-btn danger" data-agcldel="${esc(key)}">Quitar</button>
+        </div>`).join('')
+      : '<p class="fineprint">Sin overrides manuales. Se usa Player.bin o el fallback de liga automáticamente.</p>';
+
+    const scaleHtml = cfg.escalaNotaEquipo.map((b, idx) => `<div class="ag-cl-scale-row">
+      <label class="ch-field"><span>Min XI</span><input type="number" min="40" max="99" data-agsc="${idx}:minMedia" value="${Number(b.minMedia) || 60}"></label>
+      <label class="ch-field"><span>Max XI</span><input type="number" min="40" max="99" data-agsc="${idx}:maxMedia" value="${Number(b.maxMedia) || 70}"></label>
+      <label class="ch-field"><span>Min Nota</span><input type="number" min="10" max="100" data-agsc="${idx}:minNota" value="${Number(b.minNota) || 30}"></label>
+      <label class="ch-field"><span>Max Nota</span><input type="number" min="10" max="100" data-agsc="${idx}:maxNota" value="${Number(b.maxNota) || 50}"></label>
+    </div>`).join('');
+
+    box.innerHTML = `<div class="k-modal ch-modal" role="dialog" aria-modal="true" aria-labelledby="ag-cl-modal-title">
+      <p class="k-eyebrow">nivel_clubes.json</p>
+      <h2 id="ag-cl-modal-title">Editar nivel de clubes (Media XI)</h2>
+      <div class="ch-modal-sec">
+        <h3>Escaparate Ligas Top-5</h3>
+        <label class="ag-toggle-row">
+          <input type="checkbox" id="ag-cl-showcase-en"${cfg.escaparateLigaTop5.enabled !== false ? ' checked' : ''}>
+          <span>Activar bonus Escaparate Ligas Top-5 (+0..+${Number(cfg.escaparateLigaTop5.maxBonus ?? 4)})</span>
+        </label>
+        <label class="ch-field">
+          <span>Bonus máximo Top-5 (0–8 pts)</span>
+          <input type="number" min="0" max="8" id="ag-cl-showcase-max" value="${Number(cfg.escaparateLigaTop5.maxBonus ?? 4)}">
+        </label>
+      </div>
+      <div class="ch-modal-sec">
+        <h3>Overrides manuales de Media XI (${entries.length})</h3>
+        <p class="fineprint">Tiene prioridad sobre Player.bin y el fallback de liga.</p>
+        <div class="ag-cl-list">${listHtml}</div>
+        <datalist id="ag-cl-dl">${knownClubs.map((c) => `<option value="${esc(c.clubName)}">${esc(c.league || '')}</option>`).join('')}</datalist>
+        <div class="ag-cl-add">
+          <label class="ch-field"><span>Club</span><input type="text" id="ag-cl-add-name" list="ag-cl-dl" placeholder="${esc(snapshot?.club?.name || 'Nombre del club')}" maxlength="80"></label>
+          <label class="ch-field"><span>Media XI</span><input type="number" min="40" max="99" step="0.5" id="ag-cl-add-media" value="78"></label>
+          <label class="ch-field"><span>Nota opcional</span><input type="text" id="ag-cl-add-note" placeholder="Motivo o fuente" maxlength="140"></label>
+          <button type="button" class="btn" id="ag-cl-add-btn">Añadir</button>
+        </div>
+      </div>
+      ${cfg.escalaNotaEquipo.length ? `<details class="ag-next-tier">
+        <summary>Escala Media XI → Nota equipo (${cfg.escalaNotaEquipo.length} tramos)</summary>
+        <div class="ag-cl-scale">${scaleHtml}</div>
+      </details>` : ''}
+      <div class="k-modal-actions">
+        <button type="button" class="k-btn k-btn-ghost" id="ag-cl-cancel">Cancelar</button>
+        <button type="button" class="k-btn" id="ag-cl-save">Guardar cambios</button>
+      </div>
+    </div>`;
+
+    const syncInputs = () => {
+      const enEl = $('#ag-cl-showcase-en', box);
+      const maxEl = $('#ag-cl-showcase-max', box);
+      if (enEl) cfg.escaparateLigaTop5.enabled = Boolean(enEl.checked);
+      if (maxEl) cfg.escaparateLigaTop5.maxBonus = Math.max(0, Math.min(8, Math.round(Number(maxEl.value) || 0)));
+      box.querySelectorAll('[data-agclmedia]').forEach((inp) => {
+        const key = inp.dataset.agclmedia;
+        const val = Number(inp.value);
+        if (cfg.clubs[key] && Number.isFinite(val)) {
+          cfg.clubs[key].mediaXI = Math.max(40, Math.min(99, Math.round(val * 10) / 10));
+        }
+      });
+      box.querySelectorAll('[data-agsc]').forEach((inp) => {
+        const [idxStr, field] = String(inp.dataset.agsc || '').split(':');
+        const idx = Number(idxStr);
+        const val = Number(inp.value);
+        if (cfg.escalaNotaEquipo[idx] && field && Number.isFinite(val)) {
+          cfg.escalaNotaEquipo[idx][field] = Math.round(val);
+        }
+      });
+    };
+
+    box.querySelectorAll('[data-agcldel]').forEach((btn) => {
+      btn.onclick = () => {
+        syncInputs();
+        delete cfg.clubs[btn.dataset.agcldel];
+        paintModal();
+      };
+    });
+
+    $('#ag-cl-add-btn', box).onclick = () => {
+      syncInputs();
+      const clubName = ($('#ag-cl-add-name', box)?.value || '').trim();
+      const mediaVal = Number($('#ag-cl-add-media', box)?.value);
+      const note = ($('#ag-cl-add-note', box)?.value || '').trim();
+      if (!clubName) {
+        toast('Indica el nombre del club.', true);
+        return;
+      }
+      if (!Number.isFinite(mediaVal) || mediaVal < 40 || mediaVal > 99) {
+        toast('La Media XI debe estar entre 40 y 99.', true);
+        return;
+      }
+      const matched = knownClubs.find((c) => c.clubName.toLowerCase() === clubName.toLowerCase());
+      const key = matched?.clubRef != null ? String(matched.clubRef) : clubName;
+      cfg.clubs[key] = {
+        clubName: matched?.clubName || clubName,
+        clubRef: matched?.clubRef ?? null,
+        mediaXI: Math.max(40, Math.min(99, Math.round(mediaVal * 10) / 10)),
+        mediaGlobal: Math.max(40, Math.min(99, Math.round((mediaVal - 1) * 10) / 10)),
+        season: String(snapshot?.season || ''),
+        note,
+      };
+      paintModal();
+    };
+
+    $('#ag-cl-cancel', box).onclick = close;
+    $('#ag-cl-save', box).onclick = async () => {
+      if (!live?.saveMercadoClubLevels) return;
+      syncInputs();
+      const saveBtn = $('#ag-cl-save', box);
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Guardando…';
+      try {
+        const res = await live.saveMercadoClubLevels({
+          escaparateLigaTop5: cfg.escaparateLigaTop5,
+          escalaNotaEquipo: cfg.escalaNotaEquipo,
+          clubs: cfg.clubs,
+        });
+        agentesCache = { key: agentesCacheKey(), data: normalizeAgentesData(res, agentesCache.data), loading: null, error: null };
+        agValidationResult = null;
+        close();
+        toast('Niveles de club guardados en nivel_clubes.json.');
+        if (current === 'agentes') render();
+      } catch (err) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Guardar cambios';
+        toast(err?.message || 'No se pudieron guardar los niveles de club.', true);
+      }
+    };
+  };
+
+  paintModal();
+  document.body.appendChild(box);
+}
+
+function normalizeAgentesData(res, prev = null) {
+  if (!res || typeof res !== 'object') return prev;
+  if (res.state) state = res.state;
+  const prevData = prev || {};
+  const view = res.view || (res.reputation ? res : prevData.view) || null;
+  return {
+    view,
+    playableClubs: Array.isArray(res.playableClubs) ? res.playableClubs : (prevData.playableClubs || []),
+    pendingSaveEffects: res.pendingSaveEffects !== undefined ? res.pendingSaveEffects : (state?.lifeHub?.pendingSaveEffects ?? prevData.pendingSaveEffects ?? null),
+    settings: res.settings || prevData.settings || null,
+  };
+}
+
+function agentesLoadData() {
+  const key = agentesCacheKey();
+  if (!key || !live?.getMercadoAgentes) return null;
+  if (agentesCache.key === key && agentesCache.data) return agentesCache.data;
+  if (!agentesCache.loading) {
+    const p = live.getMercadoAgentes().then((res) => {
+      if (agentesCacheKey() !== key) {
+        if (agentesCache.loading === p) agentesCache.loading = null;
+        return;
+      }
+      const normalized = res ? normalizeAgentesData(res, agentesCache.data) : { empty: true };
+      agentesCache = { key, data: normalized, loading: null, error: null };
+      if (current === 'agentes') render();
+    }).catch((err) => {
+      if (agentesCacheKey() !== key) {
+        if (agentesCache.loading === p) agentesCache.loading = null;
+        return;
+      }
+      agentesCache = { key, data: agentesCache.data, loading: null, error: err?.message || String(err) };
+      if (current === 'agentes') render();
+    });
+    agentesCache.loading = p;
+  }
+  return agentesCache.data;
+}
+
+function agTagClass(tag) {
+  const s = String(tag || '').toLowerCase();
+  if (s.includes('minutos') || s.includes('ambicioso')) return 'win';
+  return 'gold';
+}
+
+function agNarrativeText(prefix) {
+  const map = state?.mercadoAgentes?.narratives;
+  if (!map || typeof map !== 'object') return null;
+  const key = Object.keys(map).filter((k) => k.startsWith(prefix)).sort().at(-1);
+  const entry = key ? map[key] : null;
+  return entry?.text || entry?.headline || (typeof entry === 'string' ? entry : null);
+}
+
+function renderMercadoAgentes(page) {
+  if (!state?.snapshot) { page.innerHTML = needSync(); return; }
+  const s = state.snapshot;
+  const data = agentesLoadData();
+
+  if (!data || data.empty || !data.view) {
+    page.innerHTML = `<div class="ag-wrap">
+      <header class="ch-head">
+        <div class="ch-head-id">
+          ${mkCrestHtml(s.club?.name, null, 'mk-head-crest')}
+          <div>
+            <h1>Mercado y Representantes</h1>
+            <p>${esc(s.player?.name || 'Jugador')} · ${esc(s.club?.name || '')}</p>
+          </div>
+        </div>
+      </header>
+      <div class="ag-card"><p class="fineprint">${agentesCache.error ? `Error al cargar: ${esc(agentesCache.error)}` : data?.empty ? 'Pulsa Sincronizar para inicializar tu reputación de mercado y representantes.' : 'Cargando Mercado y Representantes…'}</p></div>
+    </div>`;
+    return;
+  }
+
+  const maView = data.view;
+  const rep = maView.reputation || { score: 0, ovrUsed: 65, ovrEstimated: 65, ovrSource: 'fl27_manual', tierKey: '60-69', parts: {} };
+  const parts = rep.parts || { ovrPts: 0, clubPts: 0, perfPts: 0, repAdjust: 0 };
+  const activeAgent = maView.activeAgent || null;
+  const catalog = maView.agentsCatalog || { agents: [], nextTierPreview: null };
+  const agents = Array.isArray(catalog.agents) ? catalog.agents : [];
+  const nextTier = maView.nextTierPreview || catalog.nextTierPreview || null;
+  const shortlist = Array.isArray(maView.shortlist) ? maView.shortlist : [];
+  const deadline = maView.deadlineDay || { windowOpen: false, label: 'Mercado cerrado', isDeadlineDay: false };
+  const fl27Offers = Array.isArray(maView.fl27Offers) ? maView.fl27Offers : [];
+  const playableClubs = Array.isArray(data.playableClubs) ? data.playableClubs : [];
+  const history = Array.isArray(maView.history) ? maView.history : [];
+  const maSettings = maView.settings || { earlyBreakMode: 'xp', vetoedPenaltyMode: 'reputation', earlyBreakCost: { xp: 150, reputation: 8 }, vetoedPenalty: { reputation: 10, xp: 120 } };
+
+  const pSfx = data.pendingSaveEffects || state?.lifeHub?.pendingSaveEffects || { affectionDelta: 0, formArrowDelta: 0, reasons: [] };
+  const affDelta = Number(pSfx.affectionDelta) || 0;
+  const formDelta = Number(pSfx.formArrowDelta) || 0;
+  const hasPendingSfx = affDelta !== 0 || formDelta !== 0;
+  const sfxParts = [];
+  if (affDelta !== 0) sfxParts.push(`Relación técnico ${affDelta > 0 ? '+' : ''}${affDelta}`);
+  if (formDelta !== 0) sfxParts.push(`Forma ${formDelta > 0 ? '+' : ''}${formDelta}`);
+  const sfxReasons = Array.isArray(pSfx.reasons) ? pSfx.reasons.filter(Boolean) : [];
+
+  const sfxBarHtml = hasPendingSfx ? `<section class="ch-sfx-bar${affDelta < 0 ? ' is-neg' : ''}" role="status">
+    <div class="ch-sfx-info">
+      <div class="ch-sfx-top">
+        <span class="mk-chip ${affDelta < 0 ? 'warn' : 'gold'}">Relación técnico en cola</span>
+        <h3>${esc(sfxParts.join(' · '))}</h3>
+      </div>
+      ${sfxReasons.length ? `<p class="ch-sfx-reasons">${esc(sfxReasons.join(' · '))}</p>` : ''}
+      <p class="fineprint">Requiere Football Life 2027 cerrado. Copia de seguridad automática antes de escribir.</p>
+    </div>
+    <div class="ch-sfx-acts">
+      <button type="button" class="btn primary" id="ag-sfx-apply"${agBusy ? ' disabled' : ''}>Escribir en la partida</button>
+      <button type="button" class="btn" id="ag-sfx-dismiss"${agBusy ? ' disabled' : ''}>Descartar</button>
+    </div>
+  </section>` : '';
+
+  const agentQuote = activeAgent
+    ? (activeAgent.presentationNote || activeAgent.headline || activeAgent.quote || agNarrativeText(`agent:sign:${activeAgent.id}`))
+    : null;
+  const activeArch = activeAgent ? (AG_ARCHETYPE_INFO[activeAgent.archetype] || { label: activeAgent.archetype }) : null;
+
+  const activeAgentHtml = activeAgent
+    ? `<div class="ag-active-box">
+        <div class="ag-active-top">
+          <div>
+            <span class="ch-kicker">Representante activo</span>
+            <h3>${esc(activeAgent.name)}</h3>
+          </div>
+          <span class="mk-chip gold">${esc(activeArch.label)}</span>
+        </div>
+        <p class="ag-agent-desc">${esc(activeAgent.specialty || '')}</p>
+        <div class="ag-agent-meta">
+          <span class="mk-chip">Mandato: ${esc(activeAgent.signedSeason || '')} → ${esc(activeAgent.expiresAfterSeason || '')} (${activeAgent.mandateSeasons || 1} temp.)</span>
+          ${catalog.mandateExpired ? '<span class="mk-chip warn">Mandato finalizado · Puedes cambiar gratis</span>' : ''}
+          ${rep.canStepUp ? '<span class="mk-chip win">Subiste de tramo · Cambio gratis disponible</span>' : ''}
+        </div>
+        ${agentQuote ? `<div class="ch-headline">${esc(agentQuote)}</div>` : ''}
+        <div class="ag-active-acts">
+          <button type="button" class="btn ch-toggle-btn" id="ag-renew-agent"${agBusy ? ' disabled' : ''}>Renovar sin penalización</button>
+        </div>
+      </div>`
+    : `<div class="ag-active-box is-empty">
+        <span class="ch-kicker">Representante activo</span>
+        <h3>Sin representante contratado</h3>
+        <p class="fineprint">Entrevista y firma a uno de los 5 agentes de tu tramo (${esc(rep.tierKey)}) para desbloquear destinos y validar ofertas de Football Life 2027.</p>
+      </div>`;
+
+  const ovrSource = maView.ovrSource === 'lifelegend_estimada' ? 'lifelegend_estimada' : 'fl27_manual';
+  const manualOvrVal = maView.manualOvr != null ? maView.manualOvr : rep.ovrEstimated;
+  const showcaseEnabled = maView.showcaseBonusEnabled !== undefined
+    ? Boolean(maView.showcaseBonusEnabled)
+    : (maSettings.showcaseBonusEnabled !== undefined
+      ? Boolean(maSettings.showcaseBonusEnabled)
+      : Boolean(rep.clubLevel?.showcaseBonusEnabled));
+
+  const agentAndCfgCard = `<section class="ag-card">
+    <div class="ag-card-head">
+      <h2>Tu agencia y reglas</h2>
+      <div class="ag-active-acts">
+        <span class="mk-chip">Tramo OVR ${esc(rep.tierKey)}</span>
+        <button type="button" class="btn ch-toggle-btn" id="ag-edit-club-levels"${agBusy ? ' disabled' : ''}>Editar nivel de clubes</button>
+      </div>
+    </div>
+    ${activeAgentHtml}
+    <div class="ag-cfg-box">
+      <div class="ag-cfg-row">
+        <label class="ch-field">
+          <span>Fuente de media (OVR)</span>
+          <select id="ag-ovr-source"${agBusy ? ' disabled' : ''}>
+            <option value="fl27_manual"${ovrSource === 'fl27_manual' ? ' selected' : ''}>Media FL27 (manual)</option>
+            <option value="lifelegend_estimada"${ovrSource === 'lifelegend_estimada' ? ' selected' : ''}>Estimada LifeLegend (${rep.ovrEstimated})</option>
+          </select>
+        </label>
+        <label class="ch-field ag-ovr-input${ovrSource === 'fl27_manual' ? '' : ' hidden'}" id="ag-manual-wrap">
+          <span>Media FL27</span>
+          <input type="number" min="40" max="99" id="ag-manual-ovr" value="${Number(manualOvrVal) || 70}"${agBusy ? ' disabled' : ''}>
+        </label>
+      </div>
+      <label class="ag-toggle-row">
+        <input type="checkbox" id="ag-showcase-toggle"${showcaseEnabled ? ' checked' : ''}${agBusy ? ' disabled' : ''}>
+        <span>Escaparate Ligas Top-5 (+0..+4)</span>
+        <small class="fineprint">Bonus extra de reputación/nivel en primeras divisiones de las 5 grandes ligas</small>
+      </label>
+      <div class="ag-cfg-row">
+        <label class="ch-field">
+          <span>Coste ruptura anticipada</span>
+          <select id="ag-break-mode"${agBusy ? ' disabled' : ''}>
+            <option value="xp"${maSettings.earlyBreakMode === 'xp' ? ' selected' : ''}>XP (−${maSettings.earlyBreakCost?.xp ?? 150} XP)</option>
+            <option value="reputation"${maSettings.earlyBreakMode === 'reputation' ? ' selected' : ''}>Reputación (−${maSettings.earlyBreakCost?.reputation ?? 8} pts)</option>
+          </select>
+        </label>
+        <label class="ch-field">
+          <span>Penalización oferta vetada</span>
+          <select id="ag-veto-mode"${agBusy ? ' disabled' : ''}>
+            <option value="reputation"${maSettings.vetoedPenaltyMode === 'reputation' ? ' selected' : ''}>Reputación (−${maSettings.vetoedPenalty?.reputation ?? 10} pts)</option>
+            <option value="xp"${maSettings.vetoedPenaltyMode === 'xp' ? ' selected' : ''}>XP (−${maSettings.vetoedPenalty?.xp ?? 120} XP)</option>
+          </select>
+        </label>
+        <button type="button" class="btn primary" id="ag-save-cfg"${agBusy ? ' disabled' : ''}>Guardar</button>
+      </div>
+    </div>
+  </section>`;
+
+  const ovrPct = Math.round(((Number(parts.ovrPts) || 0) / 50) * 100);
+  const clubPct = Math.round(((Number(parts.clubPts) || 0) / 30) * 100);
+  const perfPct = Math.round(((Number(parts.perfPts) || 0) / 20) * 100);
+  const clubLevel = rep.clubLevel || {};
+  const curMediaXI = clubLevel.mediaXI ?? parts.mediaXI;
+  const curNotaEquipo = clubLevel.notaEquipo ?? parts.notaEquipo;
+  const curLevelSource = clubLevel.levelSource || parts.levelSource || 'Fallback';
+  const curPartPct = Math.round((Number(clubLevel.participationFactor ?? parts.participationFactor ?? 1) || 0) * 100);
+  const curShowcaseBonus = Number(clubLevel.showcaseBonus ?? parts.showcaseBonus ?? 0) || 0;
+  const optaPulse = maView.optaPulse || rep.optaPulse || null;
+  const optaStripHtml = optaPulse ? `<div class="ag-opta-strip">
+    <div class="ag-opta-head">
+      <strong>Pulso Opta</strong>
+      <span class="ag-opta-score">${Math.round(Number(optaPulse.optaScore) || 0)} / 100</span>
+    </div>
+    <div class="ag-opta-badges">
+      <span class="mk-chip">${esc(optaPulse.gaPer90Label || `${Number(optaPulse.gaPer90 ?? 0).toFixed(2)} G+A/90`)}</span>
+      <span class="mk-chip">${esc(optaPulse.ratingLabel || `Nota ${optaPulse.avgRating != null ? Number(optaPulse.avgRating).toFixed(1) : '—'}`)}</span>
+      ${optaPulse.primeraRadar ? '<span class="mk-chip win">Radar de Primera activo</span>' : ''}
+    </div>
+    ${optaPulse.summary ? `<p class="fineprint">${esc(optaPulse.summary)}</p>` : ''}
+    ${(optaPulse.primeraRadar && !activeAgent) ? '<p class="ag-opta-hint">Tienes radar de 1.ª activo: contrata un representante para desbloquear esas ofertas.</p>' : ''}
+  </div>` : '';
+
+  const repCard = `<section class="ag-card">
+    <div class="ag-card-head">
+      <h2>Reputación de mercado</h2>
+      <span class="mk-chip gold">OVR usado: ${rep.ovrUsed}</span>
+    </div>
+    <div class="ag-rep-score">
+      <div class="ag-rep-num"><b>${rep.score}</b><small>/ 100</small></div>
+      <span class="mk-chip">${esc(rep.leagueMeta?.name || s.league?.name || 'Liga')}</span>
+    </div>
+    <div class="ch-bar"><i class="ch-bar-fill" data-w="${Math.max(0, Math.min(100, Number(rep.score) || 0))}"></i></div>
+    <div class="ag-rep-parts">
+      <div class="ag-rep-part">
+        <div class="ag-rep-part-top"><span>Media OVR (~50%)</span><b>${parts.ovrPts ?? 0} / 50</b></div>
+        <div class="ch-bar"><i class="ch-bar-fill" data-w="${ovrPct}"></i></div>
+      </div>
+      <div class="ag-rep-part">
+        <div class="ag-rep-part-top"><span>Liga / Club / Tabla (~30%)</span><b>${parts.clubPts ?? 0} / 30</b></div>
+        <div class="ch-bar"><i class="ch-bar-fill" data-w="${clubPct}"></i></div>
+        <div class="ag-club-meta">
+          <span class="mk-chip">Media XI: ${curMediaXI != null ? esc(String(curMediaXI)) : '—'}</span>
+          <span class="mk-chip">Nota equipo: ${curNotaEquipo != null ? `${esc(String(curNotaEquipo))}/100` : '—'}</span>
+          <span class="mk-chip">Fuente: ${esc(curLevelSource)}</span>
+          <span class="mk-chip">Participación: ${curPartPct}%</span>
+          ${curShowcaseBonus > 0 ? `<span class="mk-chip gold">Escaparate Top-5: +${curShowcaseBonus}</span>` : ''}
+        </div>
+      </div>
+      <div class="ag-rep-part">
+        <div class="ag-rep-part-top"><span>Rendimiento e hitos (~20%)</span><b>${parts.perfPts ?? 0} / 20</b></div>
+        <div class="ch-bar"><i class="ch-bar-fill" data-w="${perfPct}"></i></div>
+      </div>
+      ${optaStripHtml}
+      ${Number(parts.repAdjust) !== 0 ? `<p class="fineprint">Ajuste por decisiones de mercado: <b>${parts.repAdjust > 0 ? '+' : ''}${parts.repAdjust} pts</b></p>` : ''}
+    </div>
+  </section>`;
+
+  const deadlineNote = deadline.headline || deadline.note || (deadline.closeDate ? agNarrativeText(`agent:deadline:${deadline.closeDate}`) : null);
+  const deadlineSub = deadline.windowOpen
+    ? (deadline.daysToClose != null ? `Quedan ${deadline.daysToClose} día(s) para el cierre (${shortDate(deadline.closeDate)}).` : 'Ventana de fichajes abierta.')
+    : (deadline.nextWindow?.open ? `Próxima ventana: ${fmtDate(deadline.nextWindow.open, { day: 'numeric', month: 'long', year: 'numeric' })}.` : 'Fuera de ventana oficial de fichajes.');
+
+  const deadlineCard = `<section class="ag-deadline${deadline.isDeadlineDay ? ' is-deadline' : deadline.windowOpen ? ' is-open' : ''}">
+    <div class="ch-sfx-info">
+      <div class="ch-sfx-top">
+        ${deadline.isDeadlineDay ? '<span class="ag-deadline-badge">DEADLINE DAY</span>' : `<span class="mk-chip ${deadline.windowOpen ? 'win' : 'warn'}">${deadline.windowOpen ? 'Mercado abierto' : 'Mercado cerrado'}</span>`}
+        <h3>${esc(deadline.label || (deadline.windowOpen ? 'Ventana de mercado abierta' : 'Mercado cerrado'))}</h3>
+      </div>
+      <p class="fineprint">${esc(deadlineSub)}</p>
+      ${deadlineNote ? `<div class="ch-headline">${esc(deadlineNote)}</div>` : ''}
+    </div>
+    ${deadline.closeDate && deadline.windowOpen ? `<span class="mk-chip">Cierre: ${esc(shortDate(deadline.closeDate))}</span>` : ''}
+  </section>`;
+
+  const agentsHtml = `<section class="ag-card">
+    <div class="ag-card-head">
+      <div>
+        <h2>Tus 5 representantes · Tramo ${esc(rep.tierKey)}</h2>
+        <span class="ch-card-sub">5 perfiles fijos por tramo de media. Cada arquetipo abre regiones y ligas distintas.</span>
+      </div>
+      <span class="mk-chip">${agents.length} / 5</span>
+    </div>
+    <div class="ag-agents-grid">${agents.map((a) => {
+      const info = AG_ARCHETYPE_INFO[a.archetype] || { label: a.archetype, regions: '', pros: a.archetypeMeta?.desc || '', risks: '' };
+      const stCls = a.isCurrent ? 'win' : !a.eligible ? 'loss' : a.requiresEarlyBreak ? 'warn' : 'gold';
+      const stTxt = a.isCurrent ? 'Activo' : !a.eligible ? 'Bloqueado' : a.requiresEarlyBreak ? 'Ruptura anticipada' : 'Disponible para entrevistar';
+      const btnDisabled = agBusy || a.isCurrent || !a.eligible;
+      return `<article class="ag-agent${a.isCurrent ? ' is-active' : ''}${!a.eligible ? ' is-locked' : ''}">
+        <div class="ag-agent-top">
+          <div>
+            <h3>${esc(a.name)}</h3>
+            <span class="mk-chip">${esc(info.label)}</span>
+          </div>
+          <span class="ch-status ${stCls}">${esc(stTxt)}</span>
+        </div>
+        <p class="ag-agent-desc"><b>${esc(a.specialty || '')}</b></p>
+        <p class="ag-agent-desc">${esc(a.bio || info.pros)}</p>
+        <div class="ag-agent-meta">
+          <span class="mk-chip">${esc(info.regions)}</span>
+          <span class="mk-chip">Mín. rep: ${a.minReputation}</span>
+          <span class="mk-chip">${a.mandateSeasons || 1} temp.</span>
+        </div>
+        <p class="fineprint">+ ${esc(info.pros)} · − ${esc(info.risks)}</p>
+        <div class="ag-agent-foot">
+          <small>${esc(a.availabilityLabel || '')}</small>
+          <button type="button" class="btn ${a.isCurrent ? '' : 'primary'} ch-toggle-btn" data-agsign="${esc(a.id)}" data-agbreak="${a.requiresEarlyBreak ? '1' : '0'}"${btnDisabled ? ' disabled' : ''}>${a.isCurrent ? 'Activo' : 'Contratar / Entrevistar'}</button>
+        </div>
+      </article>`;
+    }).join('')}</div>
+    ${nextTier ? `<details class="ag-next-tier">
+      <summary>Vista bloqueada del siguiente tramo (${esc(nextTier.tierKey)}) · ${(nextTier.agents || []).length} agentes</summary>
+      <div class="ag-next-list">${(nextTier.agents || []).map((na) => `<div class="ag-next-item">
+        <b>${esc(na.name)} · ${esc(AG_ARCHETYPE_INFO[na.archetype]?.short || AG_ARCHETYPE_INFO[na.archetype]?.label || na.archetype)}</b>
+        <small>${esc(na.lockedReason || `Requiere tramo ${nextTier.tierKey}`)}</small>
+      </div>`).join('')}</div>
+    </details>` : ''}
+  </section>`;
+
+  const shortlistHtml = `<section class="ag-card">
+    <div class="ag-card-head">
+      <div>
+        <h2>Destinos realistas (próxima ventana)</h2>
+        <span class="ch-card-sub">3–5 clubes filtrados por reputación, afinidad de liga, encaje posicional y tu agente.</span>
+      </div>
+      <button type="button" class="btn ch-toggle-btn" id="ag-refresh-shortlist"${agBusy ? ' disabled' : ''}>${hi('repost')}<span>Actualizar destinos</span></button>
+    </div>
+    ${!activeAgent ? '<p class="ag-noagent-note">Sin representante: solo ves clubes de tu división actual o inferior. Firma un agente para desbloquear saltos de categoría y ligas extranjeras.</p>' : ''}
+    ${shortlist.length ? `<div class="ag-dest-grid">${shortlist.map((c) => `<article class="ag-dest">
+      <div class="ag-dest-top">
+        ${mkCrestHtml(c.clubName, null, 'mk-crest')}
+        <div class="ag-dest-id">
+          <h3>${esc(c.clubName)}</h3>
+          <small>${esc(c.league || 'Liga')} · ${c.rank ? `${c.rank}º` : '—'} · ${c.rosterCount ?? '—'}/40 jug.</small>
+        </div>
+        <span class="mk-chip ${agTagClass(c.tag)}">${esc(c.tag || 'Oferta sólida')}</span>
+      </div>
+      ${agClubLevelChipsHtml(c)}
+      ${agRoleBadgeHtml(c.rolePrediction, { showWarning: true })}
+      <p class="ag-agent-desc">${esc(c.reason || '')}</p>
+      <div class="ag-dest-foot">
+        <span class="mk-chip">Encaje: ${Math.round((Number(c.positionalFit) || 0) * 100)}%</span>
+        <button type="button" class="btn ch-toggle-btn" data-agvalref="${esc(c.clubRef)}" data-agvalname="${esc(c.clubName)}"${agBusy ? ' disabled' : ''}>Comprobar oferta</button>
+      </div>
+    </article>`).join('')}</div>` : `<p class="fineprint">Pulsa «Actualizar destinos» (con tu partida vinculada) para generar destinos realistas.</p>`}
+  </section>`;
+
+  const fl27ChipsHtml = fl27Offers.length
+    ? `<div class="ag-offers-chips">${fl27Offers.map((o) => {
+        const vStatus = o.validation?.status;
+        return `<button type="button" class="ag-offer-chip" data-agvalref="${esc(o.clubRef ?? '')}" data-agvalname="${esc(o.club || '')}"${agBusy ? ' disabled' : ''}>
+          <span>Oferta FL27: <b>${esc(o.club || 'Club')}</b></span>
+          ${vStatus ? `<span class="ch-status ${vStatus === 'VALIDADA' ? 'win' : 'loss'}">${esc(vStatus)}</span>` : ''}
+        </button>`;
+      }).join('')}</div>`
+    : `<p class="fineprint">No hay ofertas abiertas en tu partida ahora mismo. Puedes escribir cualquier club real de FL27 para evaluarlo.</p>`;
+
+  const vRes = agValidationResult;
+  const vBoxHtml = vRes ? `<div class="ag-val-box ${vRes.valid ? 'is-valid' : 'is-vetoed'}">
+    <div class="ag-val-head">
+      <div>
+        <h3>${esc(vRes.clubName || 'Club')} · ${esc(vRes.league || 'Liga')}</h3>
+        <span class="fineprint">${esc(vRes.tag || '')} · Encaje posicional ${Math.round((Number(vRes.positionalFit) || 0) * 100)}%</span>
+      </div>
+      <span class="ag-val-status ${vRes.valid ? 'win' : 'loss'}">${esc(vRes.status || (vRes.valid ? 'VALIDADA' : 'VETADA'))}</span>
+    </div>
+    ${agClubLevelChipsHtml(vRes)}
+    ${agRoleBadgeHtml(vRes.rolePrediction, { showWarning: true })}
+    ${(vRes.reasons || []).length ? `<ul class="ag-val-reasons">${vRes.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
+    ${vRes.criteria ? `<div class="ag-agent-meta">
+      <span class="mk-chip ${vRes.criteria.leagueOk ? 'win' : 'warn'}">Liga ${vRes.criteria.leagueOk ? '✓' : '✕'}</span>
+      <span class="mk-chip ${vRes.criteria.regionOk ? 'win' : 'warn'}">Región ${vRes.criteria.regionOk ? '✓' : '✕'}</span>
+      <span class="mk-chip ${vRes.criteria.reputationOk ? 'win' : 'warn'}">Reputación ${vRes.criteria.reputationOk ? '✓' : '✕'}</span>
+      <span class="mk-chip ${vRes.criteria.agentOk ? 'win' : 'warn'}">Agente ${vRes.criteria.agentOk ? '✓' : '✕'}</span>
+      ${vRes.criteria.roleOk !== undefined ? `<span class="mk-chip ${vRes.criteria.roleOk ? 'win' : 'warn'}">Rol ${vRes.criteria.roleOk ? '✓' : '✕'}</span>` : ''}
+    </div>` : ''}
+    <div class="ag-val-acts">
+      ${vRes.valid
+        ? `<button type="button" class="btn primary" id="ag-dec-accept"${agBusy ? ' disabled' : ''}>Aceptar oferta validada (+XP / +Rep)</button>`
+        : `<button type="button" class="btn ml-danger" id="ag-dec-force"${agBusy ? ' disabled' : ''}>Forzar oferta vetada (penalización)</button>`}
+    </div>
+  </div>` : '';
+
+  const validatorHtml = `<section class="ag-card">
+    <div class="ag-card-head">
+      <div>
+        <h2>Comprobar oferta de FL27</h2>
+        <span class="ch-card-sub">Evalúa al instante si una oferta del juego encaja con tu proyecto o queda vetada por tu agente.</span>
+      </div>
+    </div>
+    ${fl27ChipsHtml}
+    <datalist id="ag-clubs-dl">${playableClubs.map((c) => `<option value="${esc(c.clubName)}">${esc(c.league || '')}</option>`).join('')}</datalist>
+    <div class="ag-val-row">
+      <label class="ch-field">
+        <span>Buscar club de FL27</span>
+        <input type="search" id="ag-offer-query" list="ag-clubs-dl" value="${esc(agOfferQuery)}" placeholder="Escribe un club (ej. Real Sociedad, Galatasaray…)" autocomplete="off"${agBusy ? ' disabled' : ''}>
+      </label>
+      <button type="button" class="btn primary" id="ag-validate-btn"${agBusy ? ' disabled' : ''}>Validar oferta</button>
+    </div>
+    ${vBoxHtml}
+  </section>`;
+
+  const historyHtml = `<section class="ag-card">
+    <div class="ag-card-head">
+      <h2>Historial de agencia y decisiones</h2>
+      <span class="mk-chip">${history.length} registro(s)</span>
+    </div>
+    ${history.length ? `<div class="ch-hist-list">${history.slice(0, 20).map((h) => {
+      const xpD = Number(h.xpDelta) || 0;
+      const repD = Number(h.reputationDelta) || 0;
+      const stCls = (h.status === 'validated_accepted' || h.status === 'signed' || h.status === 'renewed') ? 'win' : (h.status === 'vetoed_forced' || h.status === 'early_break' ? 'loss' : '');
+      const stLabel = h.status === 'validated_accepted' ? 'Validada' : h.status === 'vetoed_forced' ? 'Vetada' : h.status === 'early_break' ? 'Ruptura' : h.status === 'renewed' ? 'Renovación' : 'Firma';
+      return `<div class="ch-hist-row">
+        <span class="ch-status ${stCls}">${esc(stLabel)}</span>
+        <div class="ch-hist-main">
+          <b>${esc(h.title || 'Operación')}</b>
+          <small>${esc(h.season || '')} · ${esc(shortDate(h.date))}${h.detail ? ` · ${esc(h.detail)}` : ''}</small>
+        </div>
+        <div class="ch-hist-nums">
+          ${xpD !== 0 ? `<span class="${xpD > 0 ? 'ch-xp-pill' : 'ch-coach-pill is-neg'}">${xpD > 0 ? '+' : ''}${fmtNum(xpD)} XP</span>` : ''}
+          ${repD !== 0 ? `<span class="ch-coach-pill${repD < 0 ? ' is-neg' : ''}">${repD > 0 ? '+' : ''}${repD} rep</span>` : ''}
+        </div>
+      </div>`;
+    }).join('')}</div>` : `<p class="fineprint">Todavía no hay operaciones registradas con representantes.</p>`}
+  </section>`;
+
+  page.innerHTML = `<div class="ag-wrap">
+    <header class="ch-head">
+      <div class="ch-head-id">
+        ${mkCrestHtml(s.club?.name, null, 'mk-head-crest')}
+        <div>
+          <h1>Mercado y Representantes</h1>
+          <p>${esc(s.player?.name || 'Jugador')} · ${esc(s.club?.name || '')}${s.league?.name ? ` (${esc(gzShort(s.league.name))})` : ''} · ${esc(posLabel(s.player?.profile?.position || 'AC'))}</p>
+          <div class="ch-head-meta">
+            <span class="mk-chip gold">Reputación ${rep.score}/100</span>
+            <span class="mk-chip">Tramo ${esc(rep.tierKey)}</span>
+            ${activeAgent ? `<span class="mk-chip win">Agente: ${esc(activeAgent.name)}</span>` : '<span class="mk-chip">Sin agente</span>'}
+            ${deadline.isDeadlineDay ? '<span class="ag-deadline-badge">DEADLINE DAY</span>' : ''}
+          </div>
+        </div>
+      </div>
+    </header>
+    ${sfxBarHtml}
+    <div class="ag-top-grid">
+      ${agentAndCfgCard}
+      ${repCard}
+    </div>
+    ${deadlineCard}
+    ${agentsHtml}
+    ${shortlistHtml}
+    ${validatorHtml}
+    ${historyHtml}
+  </div>`;
+
+  // CSP: aplicar anchos de barras mediante JS (sin style inline en HTML).
+  page.querySelectorAll('[data-w]').forEach((i) => { i.style.width = `${i.dataset.w}%`; });
+
+  const ovrSel = page.querySelector('#ag-ovr-source');
+  if (ovrSel) {
+    ovrSel.onchange = () => {
+      page.querySelector('#ag-manual-wrap')?.classList.toggle('hidden', ovrSel.value !== 'fl27_manual');
+    };
+  }
+
+  const editClubLevelsBtn = page.querySelector('#ag-edit-club-levels');
+  if (editClubLevelsBtn) {
+    editClubLevelsBtn.onclick = () => {
+      if (agBusy) return;
+      openClubLevelsModal(maView.clubLevelsConfig, playableClubs, s);
+    };
+  }
+
+  const renewAgentBtn = page.querySelector('#ag-renew-agent');
+  if (renewAgentBtn) {
+    renewAgentBtn.onclick = async () => {
+      if (agBusy || !activeAgent || !live?.renewMercadoAgent) return;
+      agBusy = true;
+      render();
+      try {
+        const res = await live.renewMercadoAgent();
+        agentesCache = { key: agentesCacheKey(), data: normalizeAgentesData(res, agentesCache.data), loading: null, error: null };
+        agValidationResult = null;
+        const newExp = res?.renewResult?.agent?.expiresAfterSeason || res?.view?.activeAgent?.expiresAfterSeason || '';
+        toast(`Mandato de ${activeAgent.name} renovado${newExp ? ` hasta ${newExp}` : ''} sin penalización.`);
+      } catch (err) {
+        toast(err?.message || 'No se pudo renovar al representante.', true);
+      } finally {
+        agBusy = false;
+        if (current === 'agentes') render();
+      }
+    };
+  }
+
+  const showcaseToggle = page.querySelector('#ag-showcase-toggle');
+  if (showcaseToggle) {
+    showcaseToggle.onchange = async () => {
+      if (agBusy || !live?.saveMercadoAgentesConfig) return;
+      const nextShowcase = Boolean(showcaseToggle.checked);
+      agBusy = true;
+      render();
+      try {
+        const res = await live.saveMercadoAgentesConfig({ showcaseBonusEnabled: nextShowcase });
+        agentesCache = { key: agentesCacheKey(), data: normalizeAgentesData(res, agentesCache.data), loading: null, error: null };
+        agValidationResult = null;
+        toast(nextShowcase ? 'Escaparate Ligas Top-5 activado (+0..+4).' : 'Escaparate Ligas Top-5 desactivado.');
+      } catch (err) {
+        toast(err?.message || 'No se pudo actualizar el escaparate Top-5.', true);
+      } finally {
+        agBusy = false;
+        if (current === 'agentes') render();
+      }
+    };
+  }
+
+  const saveCfgBtn = page.querySelector('#ag-save-cfg');
+  if (saveCfgBtn) {
+    saveCfgBtn.onclick = async () => {
+      if (agBusy || !live?.saveMercadoAgentesConfig) return;
+      const src = page.querySelector('#ag-ovr-source')?.value || 'fl27_manual';
+      const rawOvr = page.querySelector('#ag-manual-ovr')?.value;
+      const earlyBreakMode = page.querySelector('#ag-break-mode')?.value || 'xp';
+      const vetoedPenaltyMode = page.querySelector('#ag-veto-mode')?.value || 'reputation';
+      const showcaseBonusEnabled = Boolean(page.querySelector('#ag-showcase-toggle')?.checked);
+      const payload = {
+        ovrSource: src,
+        ...(src === 'fl27_manual' && rawOvr !== '' ? { manualOvr: Number(rawOvr) } : {}),
+        earlyBreakMode,
+        vetoedPenaltyMode,
+        showcaseBonusEnabled,
+      };
+      agBusy = true;
+      render();
+      try {
+        const res = await live.saveMercadoAgentesConfig(payload);
+        agentesCache = { key: agentesCacheKey(), data: normalizeAgentesData(res, agentesCache.data), loading: null, error: null };
+        agValidationResult = null;
+        toast('Configuración de reputación y representante guardada.');
+      } catch (err) {
+        toast(err?.message || 'No se pudo guardar la configuración.', true);
+      } finally {
+        agBusy = false;
+        if (current === 'agentes') render();
+      }
+    };
+  }
+
+  page.querySelectorAll('[data-agsign]').forEach((b) => {
+    b.onclick = async () => {
+      if (agBusy || !live?.signMercadoAgent) return;
+      const agentId = b.dataset.agsign;
+      const agObj = agents.find((x) => x.id === agentId);
+      if (b.dataset.agbreak === '1') {
+        const costDesc = maSettings.earlyBreakMode === 'xp'
+          ? `−${maSettings.earlyBreakCost?.xp ?? 150} XP`
+          : `−${maSettings.earlyBreakCost?.reputation ?? 8} puntos de reputación`;
+        const ok = await kConfirm({
+          title: `¿Romper mandato anticipadamente y contratar a ${agObj?.name || 'este agente'}?`,
+          body: `Tu representante actual (${activeAgent?.name || ''}) aún tiene mandato vigente.\n\nSi cambias ahora sin haber subido de tramo ni terminado el mandato, se aplicará un coste de ruptura anticipada: ${costDesc}.`,
+          ok: 'Confirmar cambio de agente',
+          cancel: 'Cancelar',
+        });
+        if (!ok) return;
+      }
+      agBusy = true;
+      render();
+      try {
+        const res = await live.signMercadoAgent(agentId);
+        agentesCache = { key: agentesCacheKey(), data: normalizeAgentesData(res, agentesCache.data), loading: null, error: null };
+        xpCache = { key: null, data: null, loading: null };
+        agValidationResult = null;
+        toast(`Has firmado con ${agObj?.name || 'tu nuevo representante'}.`);
+      } catch (err) {
+        toast(err?.message || 'No se pudo contratar al representante.', true);
+      } finally {
+        agBusy = false;
+        if (current === 'agentes') render();
+      }
+    };
+  });
+
+  const refreshBtn = page.querySelector('#ag-refresh-shortlist');
+  if (refreshBtn) {
+    refreshBtn.onclick = async () => {
+      if (agBusy || !live?.refreshMercadoShortlist) return;
+      agBusy = true;
+      render();
+      try {
+        const res = await live.refreshMercadoShortlist();
+        agentesCache = { key: agentesCacheKey(), data: normalizeAgentesData(res, agentesCache.data), loading: null, error: null };
+        toast('Destinos realistas actualizados.');
+      } catch (err) {
+        toast(err?.message || 'No se pudieron actualizar los destinos.', true);
+      } finally {
+        agBusy = false;
+        if (current === 'agentes') render();
+      }
+    };
+  }
+
+  const runValidate = async ({ clubRef = null, clubQuery = '' } = {}) => {
+    if (agBusy || !live?.validateMercadoFl27Offer) return;
+    if (clubRef == null && !String(clubQuery || '').trim()) {
+      toast('Escribe el nombre de un club o elige una oferta de FL27.', true);
+      return;
+    }
+    agBusy = true;
+    render();
+    try {
+      const res = await live.validateMercadoFl27Offer({ clubRef: clubRef != null && clubRef !== '' ? Number(clubRef) : null, clubQuery });
+      agentesCache = { key: agentesCacheKey(), data: normalizeAgentesData(res, agentesCache.data), loading: null, error: null };
+      agValidationResult = res?.validation || null;
+      if (clubQuery) agOfferQuery = clubQuery;
+    } catch (err) {
+      agValidationResult = null;
+      toast(err?.message || 'No se pudo validar el club.', true);
+    } finally {
+      agBusy = false;
+      if (current === 'agentes') render();
+    }
+  };
+
+  const qInput = page.querySelector('#ag-offer-query');
+  if (qInput) {
+    qInput.oninput = () => { agOfferQuery = qInput.value; };
+    qInput.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); runValidate({ clubQuery: qInput.value }); } };
+  }
+  const valBtn = page.querySelector('#ag-validate-btn');
+  if (valBtn) valBtn.onclick = () => runValidate({ clubQuery: qInput ? qInput.value : agOfferQuery });
+
+  page.querySelectorAll('[data-agvalref]').forEach((b) => {
+    b.onclick = () => {
+      const ref = b.dataset.agvalref;
+      const name = b.dataset.agvalname || '';
+      if (name) agOfferQuery = name;
+      runValidate({ clubRef: ref ? Number(ref) : null, clubQuery: name });
+    };
+  });
+
+  const runDecision = async (action) => {
+    if (agBusy || !agValidationResult || !live?.applyMercadoOfferDecision) return;
+    const isForce = action === 'force_vetoed';
+    const penDesc = maSettings.vetoedPenaltyMode === 'xp'
+      ? `−${maSettings.vetoedPenalty?.xp ?? 120} XP`
+      : `−${maSettings.vetoedPenalty?.reputation ?? 10} puntos de reputación`;
+    const ok = await kConfirm({
+      title: isForce ? `¿Forzar oferta vetada (${agValidationResult.clubName})?` : `¿Aceptar oferta validada (${agValidationResult.clubName})?`,
+      body: isForce
+        ? `Tu representante ha vetado esta operación.\n\nSi la fuerzas igualmente, se registrará la advertencia y se aplicará la penalización configurada (${penDesc}).`
+        : `Tu representante respalda el fichaje por ${agValidationResult.clubName}.\n\nSe registrará el hito, ganarás +XP, +reputación de mercado y +2 en relación con el técnico (en cola para escribir en partida).`,
+      ok: isForce ? 'Forzar oferta vetada' : 'Aceptar y registrar',
+      cancel: 'Cancelar',
+    });
+    if (!ok) return;
+    agBusy = true;
+    render();
+    try {
+      const res = await live.applyMercadoOfferDecision({
+        clubRef: agValidationResult.clubRef ?? null,
+        clubName: agValidationResult.clubName || '',
+        league: agValidationResult.league || '',
+        action,
+      });
+      agentesCache = { key: agentesCacheKey(), data: normalizeAgentesData(res, agentesCache.data), loading: null, error: null };
+      xpCache = { key: null, data: null, loading: null };
+      chCache = { key: null, data: null, loading: null, error: null };
+      const dec = res?.decision || {};
+      if (dec.alreadyClaimed) {
+        toast('Esta decisión ya había sido registrada esta temporada.');
+      } else {
+        toast(isForce
+          ? `Oferta vetada forzada (${dec.xpDelta ? `${dec.xpDelta} XP` : `${dec.reputationDelta} rep.`}).`
+          : `Oferta validada aceptada (+${dec.xpDelta || 0} XP, +${dec.reputationDelta || 0} rep.).`);
+      }
+    } catch (err) {
+      toast(err?.message || 'No se pudo registrar la decisión.', true);
+    } finally {
+      agBusy = false;
+      if (current === 'agentes') render();
+    }
+  };
+
+  const decAccept = page.querySelector('#ag-dec-accept');
+  if (decAccept) decAccept.onclick = () => runDecision('accept_validated');
+  const decForce = page.querySelector('#ag-dec-force');
+  if (decForce) decForce.onclick = () => runDecision('force_vetoed');
+
+  const sfxApply = page.querySelector('#ag-sfx-apply');
+  if (sfxApply) {
+    sfxApply.onclick = async () => {
+      if (agBusy) return;
+      const ok = await kConfirm({
+        title: tr('Écrire dans la sauvegarde ?'),
+        body: tr('LifeLegend va appliquer {fx} dans ta sauvegarde (jeu fermé, copie automatique conservée).', { fx: sfxParts.join(' · ') }),
+        ok: tr('Écrire'),
+        cancel: tr('Annuler'),
+      });
+      if (!ok) return;
+      agBusy = true;
+      render();
+      try {
+        const res = await live.applyLifeSaveEffects();
+        if (res?.state) state = res.state;
+        agentesCache = { key: null, data: null, loading: null, error: null };
+        chCache = { key: null, data: null, loading: null, error: null };
+        toast(tr('Effets écrits dans ta sauvegarde.'));
+      } catch (err) {
+        toast(err?.message || 'Error al escribir en la partida.', true);
+      } finally {
+        agBusy = false;
+        if (current === 'agentes') render();
+      }
+    };
+  }
+
+  const sfxDismiss = page.querySelector('#ag-sfx-dismiss');
+  if (sfxDismiss) {
+    sfxDismiss.onclick = async () => {
+      if (agBusy) return;
+      agBusy = true;
+      render();
+      try {
+        const res = await live.dismissLifeSaveEffects();
+        if (res?.state) state = res.state;
+        else if (res && res.careerId) state = res;
+        agentesCache = { key: null, data: null, loading: null, error: null };
+        chCache = { key: null, data: null, loading: null, error: null };
+        toast('Efecto en cola descartado.');
+      } catch (err) {
+        toast(err?.message || 'No se pudo descartar el efecto.', true);
+      } finally {
+        agBusy = false;
+        if (current === 'agentes') render();
+      }
+    };
   }
 }
 
@@ -10093,7 +11914,13 @@ function renderPantheon(page) {
   const hero = `<header class="pt-hero" id="pt-top"><div class="pt-brand"><b class="ll-wordmark">${tr('Panthéon')}</b><span>${tr('L’encyclopédie du football')}</span></div>
     <div class="pt-hero-in">
       <div class="pt-id"><p class="pt-crumb">${esc(tr('Footballeur'))}${s.season ? ` · ${esc(s.season)}` : ''}</p><h1>${nameHtml}</h1>${position ? `<p class="pt-pos">${esc(position)}</p>` : ''}<p class="pt-club">${crestHtml(club, ' sc-crest s22')}<span>${esc(club)}</span></p></div>
-      <div class="pt-visual">${photo ? `<img class="pt-photo" src="${esc(photo)}" alt="">` : `<span class="pt-face">${faceIn(p.name, crestHtml(club, ' pt-crest'))}</span>`}</div>
+      <div class="pt-visual">
+        ${photo ? `<img class="pt-photo" src="${esc(photo)}" alt="">` : `<span class="pt-face">${faceIn(p.name, crestHtml(club, ' pt-crest'))}</span>`}
+        <div class="pt-photo-acts">
+          <button type="button" class="pt-photo-btn" id="pt-change-photo">${hi('camera')}<span>Cambiar foto</span></button>
+          ${photo ? `<button type="button" class="pt-photo-btn is-reset" id="pt-reset-photo" title="Restaurar cara del juego">${hi('xmark')}<span>Restaurar</span></button>` : ''}
+        </div>
+      </div>
       <div class="pt-about"><h2>${tr('Profil du joueur')}</h2>${profile}${links ? `<p class="pt-links">${links}</p>` : ''}</div>
     </div></header>`;
 
@@ -10221,6 +12048,10 @@ function renderPantheon(page) {
   page.innerHTML = `<div class="pt">${hero}${tabs}<div class="pt-body">${factsCard}${bioCard}${statsCard}${recordsCard}${honoursCard}</div>${foot}<button class="pt-up" id="pt-up" aria-label="${tr('Retour en haut')}" title="${tr('Retour en haut')}">${sfi('up')}</button></div>`;
 
   ptPaintColors();
+  const ptChangePhoto = page.querySelector('#pt-change-photo');
+  if (ptChangePhoto) ptChangePhoto.onclick = () => openAvatarPicker();
+  const ptResetPhoto = page.querySelector('#pt-reset-photo');
+  if (ptResetPhoto) ptResetPhoto.onclick = async () => { ptResetPhoto.disabled = true; await resetPlayerAvatar(); };
   const toTop = () => viewScrollTo(0, true);
   page.querySelector('#pt-up').onclick = toTop;
   page.querySelectorAll('[data-ptgo]').forEach((a) => { a.onclick = () => { ptPinned = a.dataset.ptgo; if (ptPinned === 'pt-top') toTop(); else document.getElementById(ptPinned)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); ptArrived = false; ptScrollSpy(); }; });
@@ -12879,11 +14710,11 @@ const RG_TABS = [
   ['about', 'Acerca de', ''],
 ];
 // L'onglet de chaque section qu'ouvrent les autres pages.
-const RG_SECTION_TAB = { 'rg-save': 'save', 'rg-names': 'save', 'rg-reset': 'save', 'rg-ai': 'ai', 'rg-lang': 'look', 'rg-theme': 'look', 'rg-colors': 'look', 'rg-about': 'about', 'rg-credits': 'about', 'rg-update': 'about' };
+const RG_SECTION_TAB = { 'rg-save': 'save', 'rg-repair': 'save', 'rg-challenges': 'save', 'rg-names': 'save', 'rg-reset': 'save', 'rg-ai': 'ai', 'rg-challenges-ai': 'ai', 'rg-lang': 'look', 'rg-theme': 'look', 'rg-colors': 'look', 'rg-about': 'about', 'rg-credits': 'about', 'rg-update': 'about' };
 // Réglages compacts (2.0) : des cartes sur deux colonnes, les explications derrière un petit « i ».
 const rgInfo = (note) => (note ? `<details class="rg-info"><summary title="${tr('Plus d’infos')}" aria-label="${tr('Plus d’infos')}">i</summary><p>${note}</p></details>` : '');
 const rgRow = (id, label, control, note = '') => `<div class="rg-row"${id ? ` id="${id}"` : ''}><div class="rg-label"><h3>${label}</h3>${rgInfo(note)}</div><div class="rg-ctl">${control}</div></div>`;
-const rgSwitch = (id, on, label, note = '') => `<div class="rg-switch-wrap"><label class="rg-switch"><input type="checkbox" id="${id}"${on ? ' checked' : ''}><span class="rg-switch-text"><b>${label}</b></span></label>${rgInfo(note)}</div>`;
+const rgSwitch = (id, on, label, note = '', tooltip = '') => `<div class="rg-switch-wrap"><label class="rg-switch"${tooltip ? ` title="${esc(tooltip)}"` : ''}><input type="checkbox" id="${id}"${on ? ' checked' : ''}><span class="rg-switch-text"><b>${label}</b></span></label>${rgInfo(note)}</div>`;
 // Miniature d'un thème : le cadre de LifeLegend (rail, barre, blocs), clair ou sombre ; Automatique est coupé en diagonale.
 // Les couleurs d'une miniature passent par data-ma (posées ensuite par rgPaintMinis : pas de style écrit dans le HTML).
 const rgApp = (tone, half = false, c = null) => `<span class="rg-app rg-app--${tone}${half ? ' rg-app--half' : ''}"${c ? ` data-ma="${c.frame},${c.page},${c.accent}"` : ''}><i></i><span><b></b><em></em><em></em></span></span>`;
@@ -13288,6 +15119,13 @@ async function renderSettings(page) {
     rgRow('', tr('Synchronisation automatique'), rgSwitch('autosync', settings.autoSync, tr('Synchroniser automatiquement dès que le jeu sauvegarde la carrière'), 'LifeLegend detecta cuándo el juego guarda tu carrera y actualiza XP y mercado automáticamente.')
       + rgSwitch('autolatestsave', settings.autoLatestSave, tr('Charger automatiquement la sauvegarde modifiée la plus récente'), 'Si usas varios slots (BL00000000, BL00000001…), LifeLegend carga el más reciente.')
       + rgSwitch('allowmainmenusave', Boolean(settings.allowMainMenuSave), 'Permitir aplicar desde el menú principal de FL27', 'Permite aplicar XP, habilidades y fichajes sin cerrar el juego siempre que estés en el menú principal. NUNCA guardes ni apliques con el modo Ser una Leyenda (BAL) cargado.')),
+    rgRow('rg-challenges', 'Retos y partidos clave',
+      rgSwitch('strictchallengemode', Boolean(settings.strictChallengeMode), 'Modo exigente', 'Opcional: si fallas un reto mensual o anual al cerrar el período, aplica penalización de XP (−50 / −100 XP) sobre tu XP pendiente y −2 en relación con el entrenador (requiere escribir en partida).', 'Opcional: al fallar un reto se resta XP (−50 mensual / −100 anual) y se encola −2 en relación con el técnico.')
+      + rgSwitch('lifesaveeffects', Boolean(settings.lifeSaveEffects), 'Permitir escribir relación técnico en la partida', 'Permite aplicar los cambios en cola de relación con el técnico desde Retos y Partidos Clave (requiere Football Life 2027 cerrado).', 'Habilita la escritura segura en tu archivo BL con copia de seguridad automática.')),
+    rgRow('rg-repair', 'Calendario del club en partida',
+      `<button type="button" class="btn" id="rg-repair-schedule"${mkBusy || !settings.savePath ? ' disabled' : ''}>${mkBusy ? 'Procesando…' : 'Reparar calendario del club actual'}</button>
+      <p class="fineprint">Útil si un traspaso sucedió sin actualizar el calendario de Football Life 2027. Funciona en cualquier mes sin cambiar de club ni requerir mercado abierto y crea una copia automática.</p>
+      ${rgRepairFeedback ? `<div class="mk-banner ${rgRepairFeedback.kind} rg-repair-out" role="status"><div><b>${esc(rgRepairFeedback.title)}</b><p>${esc(rgRepairFeedback.body)}</p></div><button type="button" class="mk-banner-close" id="rg-repair-close" aria-label="Cerrar">×</button></div>` : ''}`),
     rgRow('rg-names', tr('Noms des joueurs'), `<p class="fineprint">${tr('Dossier du jeu')}${colon()} <code id="game-dir">${esc(settings.gameDir || tr('détection automatique…'))}</code></p>
       <button class="btn" id="browse-game">${tr('Choisir le dossier du jeu…')}</button>
       <p class="fineprint">Carpeta de Football Life 2027 usada para leer nombres reales de clubes, jugadores y escudos.</p>`),
@@ -13300,6 +15138,7 @@ async function renderSettings(page) {
       <label id="baseurl-wrap" class="${prov.editableBaseUrl ? '' : 'hidden'}">${tr('Adresse (Base URL)')}<input id="baseurl" value="${esc(prov.editableBaseUrl ? (settings.baseUrl || prov.baseUrl || '') : '')}" placeholder="${esc(prov.baseUrl || 'https://…/v1')}"></label>`),
     rgRow('', tr('Clé API'), `<input id="apikey" type="password" aria-label="${tr('Clé API')}" placeholder="${esc(aiKeyPlaceholder(settings.provider, prov))}">
       <p class="fineprint">La clave se cifra con tu cuenta de Windows. Con Ollama / LM Studio en local no necesitas clave API.</p>${keyStorageNote()}`),
+    rgRow('rg-challenges-ai', 'Narrativa en retos', rgSwitch('aikeychallengenarrative', settings.aiKeyChallengeNarrative !== false, 'Narrativa IA en retos y partidos clave', 'Genera un titular o nota breve del míster/prensa solo cuando se detecta un partido clave mayor o al completar/fallar un reto (con respaldo local inmediato si no hay IA).', 'Solo se llama a la IA en partidos clave mayores o al completar/fallar un reto.')),
   ])}
     ${panel('look', [
     rgRow('rg-theme', tr('Thème'), `<div class="rg-choices">${[['auto', 'Automatique', 'Comme Windows'], ['light', 'Clair', 'Toujours clair'], ['dark', 'Sombre', 'Toujours sombre']].map(rgTheme).join('')}</div>`),
@@ -13323,6 +15162,8 @@ async function renderSettings(page) {
   page.querySelectorAll('[data-rgtab]').forEach((b) => { b.onclick = () => rgShowTab(b.dataset.rgtab); });
   rgTabInView();
   if ($('#rg-reset-career')) $('#rg-reset-career').onclick = confirmAndResetCareer;
+  if ($('#rg-repair-schedule')) $('#rg-repair-schedule').onclick = () => runRepairTransferSchedule({ fromSettings: true });
+  if ($('#rg-repair-close')) $('#rg-repair-close').onclick = () => { rgRepairFeedback = null; render(); };
   const ptOpts = () => ({ settings: Boolean($('#pt-settings')?.checked), sponsors: Boolean($('#pt-sponsors')?.checked), calendar: Boolean($('#pt-calendar')?.checked) });
   if ($('#pt-export')) $('#pt-export').onclick = async () => {
     try { if (await live.exportProfile(ptOpts())) toast(tr('Profil exporté.')); } catch (err) { toast(err.message, true); }
@@ -13537,6 +15378,8 @@ async function saveSettings() {
     offerRedirect: $('#offerredirect') ? $('#offerredirect').checked : Boolean(settings.offerRedirect),
     influenceWrites: $('#influencewrites') ? $('#influencewrites').checked : Boolean(settings.influenceWrites),
     lifeSaveEffects: $('#lifesaveeffects') ? $('#lifesaveeffects').checked : Boolean(settings.lifeSaveEffects),
+    aiKeyChallengeNarrative: $('#aikeychallengenarrative') ? $('#aikeychallengenarrative').checked : (settings.aiKeyChallengeNarrative !== false),
+    strictChallengeMode: $('#strictchallengemode') ? $('#strictchallengemode').checked : Boolean(settings.strictChallengeMode),
     calendarMode: nextCalMode,
     sponsorMode: $('#sponsormode')?.value || settings.sponsorMode || 'realistic',
     eventMode: $('#eventmode')?.value || settings.eventMode || 'realistic',
@@ -13574,6 +15417,10 @@ async function saveSettings() {
     pendingSave = null;
     pendingGameDir = null;
     pendingClipsDir = null;
+    chCache = { key: null, data: null, loading: null, error: null };
+    agentesCache = { key: null, data: null, loading: null, error: null };
+    mkClubsCache = { key: null, clubs: [], leagues: [], loading: false, error: null };
+    agValidationResult = null;
     applyTheme();
     localizeChrome();
     toast(tr('Réglages enregistrés.'));
@@ -13671,6 +15518,17 @@ function routeToNewInterviewIfReady() {
   return false;
 }
 
+function invalidateSyncCaches() {
+  skCache = { key: null, data: undefined, loading: null };
+  xpCache = { key: null, data: null, loading: null };
+  chCache = { key: null, data: null, loading: null, error: null };
+  agentesCache = { key: null, data: null, loading: null, error: null };
+  mkClubsCache = { key: null, clubs: [], leagues: [], loading: false, error: null };
+  agValidationResult = null;
+  mkLoadedFor = null;
+  view.edition = null;
+}
+
 // Synchro lancée par LifeLegend quand le jeu a réécrit la sauvegarde.
 function onAutoSync(ev) {
   if (ev.phase === 'detected') {
@@ -13703,10 +15561,7 @@ function onAutoSync(ev) {
     return;
   }
   state = ev.state;
-  skCache = { key: null, data: undefined, loading: null };
-  xpCache = { key: null, data: null, loading: null };
-  mkLoadedFor = null;
-  view.edition = null;
+  invalidateSyncCaches();
   softRender();
   const clubsN = state.transferInterest?.clubs?.length || 0;
   toast(clubsN ? `Sincronizado · XP al día y ${clubsN} club(es) en Mercado.` : 'Sincronización automática completada.');
@@ -13727,10 +15582,7 @@ async function doSync({ bioAsked = false } = {}) {
   logLine('Sincronizando partida y mercado…');
   try {
     state = await live.sync();
-    skCache = { key: null, data: undefined, loading: null };
-    xpCache = { key: null, data: null, loading: null };
-    mkLoadedFor = null;
-    view.edition = null;
+    invalidateSyncCaches();
     if (current === 'settings') current = 'skills';
     render();
     const clubsN = state.transferInterest?.clubs?.length || 0;
