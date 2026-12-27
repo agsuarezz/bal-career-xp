@@ -10003,6 +10003,39 @@ async function runRepairTransferSchedule({ fromSettings = false } = {}) {
   }
 }
 
+function clubTacticsHtml(tactics, { compact = false } = {}) {
+  if (!tactics || (!tactics.attackingStyle && !tactics.formation)) return '';
+  const chips = [];
+  if (tactics.formation) chips.push(`<span class="mk-chip">${esc(tactics.formation)}</span>`);
+  if (tactics.attackingStyle) {
+    const isPoss = tactics.attackingStyle === 'Posesión';
+    chips.push(`<span class="mk-chip ${isPoss ? 'win' : 'gold'}">${esc(tactics.attackingStyle)}</span>`);
+  }
+  if (tactics.buildUp) chips.push(`<span class="mk-chip">${esc(tactics.buildUp)}</span>`);
+  if (!compact && tactics.attackingArea) chips.push(`<span class="mk-chip">Ataque: ${esc(tactics.attackingArea)}</span>`);
+  if (tactics.defensiveStyle) chips.push(`<span class="mk-chip">${esc(tactics.defensiveStyle)}</span>`);
+  if (!compact && tactics.pressing) chips.push(`<span class="mk-chip">Presión ${esc(tactics.pressing.toLowerCase())}</span>`);
+  if (!chips.length) return '';
+
+  const tipParts = [
+    tactics.positioning ? `Posic.: ${tactics.positioning}` : null,
+    tactics.containmentArea ? `Contención: ${tactics.containmentArea}` : null,
+    tactics.defensiveLine != null ? `Línea ${tactics.defensiveLine}/10` : null,
+    tactics.compactness != null ? `Compac. ${tactics.compactness}/10` : null,
+    tactics.supportRange != null ? `Apoyo ${tactics.supportRange}/10` : null,
+  ].filter(Boolean);
+  const titleAttr = tipParts.length ? ` title="${esc(tipParts.join(' · '))}"` : '';
+
+  if (compact) {
+    return `<div class="tac-row is-compact"${titleAttr}>${chips.join('')}</div>`;
+  }
+  return `<div class="tac-box"${titleAttr}>
+    <span class="tac-lbl">Estrategia</span>
+    <div class="tac-chips">${chips.join('')}</div>
+    ${tipParts.length ? `<small class="tac-meta">${esc(tipParts.join(' · '))}</small>` : ''}
+  </div>`;
+}
+
 function mkRenderArcadeList(root, clubsAll, ws) {
   const box = root.querySelector('#mk-arcade-results');
   const countEl = root.querySelector('#mk-arcade-count');
@@ -10012,7 +10045,7 @@ function mkRenderArcadeList(root, clubsAll, ws) {
   const filtered = clubsAll.filter((c) => {
     if (lg && (c.league || '') !== lg) return false;
     if (!q) return true;
-    return plainText(`${c.clubName || ''} ${c.league || ''}`).includes(q);
+    return plainText(`${c.clubName || ''} ${c.league || ''} ${c.tactics?.formation || ''} ${c.tactics?.attackingStyle || ''} ${c.tactics?.buildUp || ''} ${c.tactics?.defensiveStyle || ''}`).includes(q);
   });
   const limit = 60;
   const shown = filtered.slice(0, limit);
@@ -10035,6 +10068,7 @@ function mkRenderArcadeList(root, clubsAll, ws) {
           <small>${esc(c.league || 'Liga')}</small>
           ${full ? `<span class="mk-chip warn">Plantilla llena (${esc(countTxt)})</span>` : (Number.isFinite(Number(c.rosterCount)) ? `<small>· ${esc(countTxt)}</small>` : '')}
         </div>
+        ${clubTacticsHtml(c.tactics, { compact: true })}
       </div>
     </div>
     <button type="button" class="btn ${ws.open && !full ? 'primary' : ''} mk-arcade-btn" data-mkforce="${esc(c.clubRef)}"${disabled ? ' disabled' : ''}${full ? ' title="Este club alcanzó el máximo de 40 jugadores en Football Life 2027"' : ''}>${btnLabel}</button>
@@ -10199,6 +10233,7 @@ function renderMarket(page) {
             <div class="mk-prob-head"><span>Probabilidad de fichaje</span><b>${prob}%</b></div>
             <div class="mk-prob-bar"><i class="mk-prob-fill ${pbCls}" data-w="${prob}"></i></div>
           </div>
+          ${clubTacticsHtml(c.tactics)}
           <p class="mk-reason">${esc(c.reason || 'Perfil seguido por la dirección deportiva según tu rendimiento actual.')}</p>
           ${flags ? `<div class="mk-flags">${flags}</div>` : ''}
           <div class="mk-card-foot">${footHtml}</div>
@@ -10241,7 +10276,7 @@ function renderMarket(page) {
         </div>
         <div class="mk-ingame-list">
           ${saveOffers.map((o) => `<div class="mk-ingame-row">
-            <div class="mk-ingame-club">${mkCrestHtml(o.club, null, 'mk-crest')}<div><b>${esc(o.club || 'Club')}</b><small>Oferta real en Football Life 2027</small></div></div>
+            <div class="mk-ingame-club">${mkCrestHtml(o.club, null, 'mk-crest')}<div><b>${esc(o.club || 'Club')}</b><small>Oferta real en Football Life 2027</small>${clubTacticsHtml(o.tactics, { compact: true })}</div></div>
             <div class="mk-ingame-nums">
               <span class="mk-chip ${o.status === 'accepted' ? 'gold' : o.status === 'pending' ? 'win' : ''}">${esc(offerStatusLabel(o.status))}</span>
               ${o.salary ? `<span>Salario: <b>${esc(euros(o.salary))}</b></span>` : ''}
@@ -10251,7 +10286,7 @@ function renderMarket(page) {
             </div>
           </div>`).join('')}
           ${saveInterests.map((it) => `<div class="mk-ingame-row">
-            <div class="mk-ingame-club">${mkCrestHtml(it.club || it.name, null, 'mk-crest')}<div><b>${esc(it.club || it.name || 'Club')}</b><small>Seguimiento interno detectado en la partida</small></div></div>
+            <div class="mk-ingame-club">${mkCrestHtml(it.club || it.name, null, 'mk-crest')}<div><b>${esc(it.club || it.name || 'Club')}</b><small>Seguimiento interno detectado en la partida</small>${clubTacticsHtml(it.tactics, { compact: true })}</div></div>
             <div class="mk-ingame-nums"><span class="mk-chip gold">Interés real</span></div>
           </div>`).join('')}
         </div>
@@ -11491,6 +11526,7 @@ function renderMercadoAgentes(page) {
       </div>
       ${agClubLevelChipsHtml(c)}
       ${agRoleBadgeHtml(c.rolePrediction, { showWarning: true })}
+      ${clubTacticsHtml(c.tactics)}
       <p class="ag-agent-desc">${esc(c.reason || '')}</p>
       <div class="ag-dest-foot">
         <span class="mk-chip">Encaje: ${Math.round((Number(c.positionalFit) || 0) * 100)}%</span>
@@ -11520,6 +11556,7 @@ function renderMercadoAgentes(page) {
     </div>
     ${agClubLevelChipsHtml(vRes)}
     ${agRoleBadgeHtml(vRes.rolePrediction, { showWarning: true })}
+    ${clubTacticsHtml(vRes.tactics)}
     ${(vRes.reasons || []).length ? `<ul class="ag-val-reasons">${vRes.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
     ${vRes.criteria ? `<div class="ag-agent-meta">
       <span class="mk-chip ${vRes.criteria.leagueOk ? 'win' : 'warn'}">Liga ${vRes.criteria.leagueOk ? '✓' : '✕'}</span>

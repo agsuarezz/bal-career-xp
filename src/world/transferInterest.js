@@ -479,6 +479,7 @@ function extractCandidateClubs(career, snapshot, { limit = MAX_CANDIDATES, stage
       fromSaveOffer,
       fromSaveInterest,
       wasFollowing,
+      tactics: t.tactics || null,
     };
 
     if (!isClubEligible(candidate, stg, summary, currentClubPrestige)) continue;
@@ -542,8 +543,13 @@ function buildTransferPrompt({ summary, stage, candidates, saveOffers, saveInter
     saveInterests.length ? `INTERÉS EN PARTIDA: ${saveInterests.map((i) => i.club).join(', ')}` : null,
     previousClubs.length ? `YA TE SIGUEN (mantenerlos y actualizar su % según los nuevos partidos): ${previousClubs.map((p) => `${p.clubName} (${p.probability}%)`).join(', ')}` : null,
     '',
-    'CLUBES REALES ELEGIBLES (clubRef|club|liga):',
-    ...candidates.map((c) => `${c.clubRef}|${c.clubName}|${c.league}`),
+    'CLUBES REALES ELEGIBLES (clubRef|club|liga|tactica):',
+    ...candidates.map((c) => {
+      const tacTxt = c.tactics
+        ? `|${c.tactics.formation || ''} ${c.tactics.attackingStyle || ''}/${c.tactics.buildUp || ''}/${c.tactics.defensiveStyle || ''}`.trim()
+        : '';
+      return `${c.clubRef}|${c.clubName}|${c.league}${tacTxt}`;
+    }),
   ].filter((x) => x !== null);
 
   const statusesText = stage.allowedStatuses.map((s) => `"${s}"`).join(', ');
@@ -754,6 +760,7 @@ function toClubEntry(c, { probability, status, reason, stage }) {
     minAcceptProb: MIN_ACCEPT_PROB,
     accepted: false,
     acceptedAt: null,
+    tactics: c.tactics || null,
   };
   entry.canAccept = canAcceptClub(entry, stage);
   return entry;
@@ -992,6 +999,7 @@ function listAllPlayableClubs(career, snapshot, state = null) {
       emblem,
       rosterCount,
       isFull: rosterCount != null && rosterCount >= 40,
+      tactics: t.tactics || null,
     });
   }
 
@@ -1000,7 +1008,7 @@ function listAllPlayableClubs(career, snapshot, state = null) {
   return { clubs, leagues };
 }
 
-function decorateTransferInterests(data, state) {
+function decorateTransferInterests(data, state, careerTeams = null) {
   if (!data || typeof data !== 'object') return data;
   const pages = state?.clubPages || {};
   const byId = new Map();
@@ -1010,6 +1018,7 @@ function decorateTransferInterests(data, state) {
       if (m) byId.set(Number(m[1]), p.emblem);
     }
   }
+  const tacOf = (ref) => (careerTeams && ref != null ? careerTeams.get(Number(ref))?.tactics || null : null);
   const acceptedRef = data.lastAccepted?.clubRef != null ? Number(data.lastAccepted.clubRef) : null;
   const stg = data.marketStage || (state?.snapshot ? evaluateMarketStage(playerSummaryFrom(state.snapshot)) : null);
   const transferMode = state?.transferMode === 'arcade' ? 'arcade' : 'realista';
@@ -1027,6 +1036,7 @@ function decorateTransferInterests(data, state) {
       clubId: c.clubId ?? (Number(c.clubRef) >>> 14),
       handle: c.handle || page?.handle || clubHandle({ ref: c.clubRef, name: c.clubName }),
       emblem,
+      tactics: c.tactics || tacOf(c.clubRef) || null,
       minAcceptProb: c.minAcceptProb ?? MIN_ACCEPT_PROB,
       accepted: isAccepted,
       acceptedAt: c.acceptedAt || (isAccepted ? data.lastAccepted?.at || null : null),
@@ -1034,14 +1044,17 @@ function decorateTransferInterests(data, state) {
     enriched.canAccept = stg ? canAcceptClub(enriched, stg) : Boolean(enriched.canAccept);
     return enriched;
   });
+  const enrichSaveRow = (row) => (row ? { ...row, tactics: row.tactics || tacOf(row.clubRef) || null } : row);
+  const rawSaveOffers = (state?.snapshot?.player?.offers || []).filter((o) => o && o.status !== 'closed');
+  const rawSaveInterests = state?.snapshot?.player?.interests || [];
   return {
     ...data,
     transferMode,
     windowStatus,
     minAcceptProb: data.minAcceptProb ?? MIN_ACCEPT_PROB,
     clubs,
-    saveOffers: (state?.snapshot?.player?.offers || []).filter((o) => o && o.status !== 'closed'),
-    saveInterests: state?.snapshot?.player?.interests || [],
+    saveOffers: rawSaveOffers.map(enrichSaveRow),
+    saveInterests: rawSaveInterests.map(enrichSaveRow),
   };
 }
 
@@ -1132,7 +1145,7 @@ async function analyzeTransferInterest({
         saveInterests,
         lastAccepted: state?.transferInterest?.lastAccepted || null,
       };
-      return state ? decorateTransferInterests(stableResult, state) : stableResult;
+      return state ? decorateTransferInterests(stableResult, state, career?.teams || null) : stableResult;
     }
   }
 
@@ -1293,7 +1306,7 @@ async function analyzeTransferInterest({
     lastAccepted: state?.transferInterest?.lastAccepted || null,
   };
 
-  return state ? decorateTransferInterests(result, state) : result;
+  return state ? decorateTransferInterests(result, state, career?.teams || null) : result;
 }
 
 module.exports = {

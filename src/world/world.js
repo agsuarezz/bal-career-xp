@@ -1244,7 +1244,9 @@ function loadState(store) {
       ([k, sec]) => (!activeSeason || k.startsWith(`${activeSeason}|`) || sec?.season === activeSeason)
         && (sec?.log || []).some((m) => m && m.motm === undefined),
     );
-    if (!hasAnyEmblem || hasMissingMotm) {
+    const hasMissingTactics = (state.transferInterest?.clubs || []).some((c) => c && !c.tactics)
+      || (state.mercadoAgentes?.shortlist || []).some((c) => c && !c.tactics);
+    if (!hasAnyEmblem || hasMissingMotm || hasMissingTactics) {
       try {
         const settings = store.getSettings?.();
         if (settings?.savePath && fs.existsSync(settings.savePath)) {
@@ -1255,7 +1257,14 @@ function loadState(store) {
             try { challenges.syncChallenges(state, state.snapshot, settings, { dataDir: store?.dir || null }); } catch { /* opcional */ }
           }
           if (state.transferInterest) {
-            state.transferInterest = decorateTransferInterests(state.transferInterest, state);
+            state.transferInterest = decorateTransferInterests(state.transferInterest, state, career.teams);
+          }
+          if (Array.isArray(state.mercadoAgentes?.shortlist) && career?.teams) {
+            for (const c of state.mercadoAgentes.shortlist) {
+              if (c && !c.tactics && c.clubRef != null) {
+                c.tactics = career.teams.get(Number(c.clubRef))?.tactics || null;
+              }
+            }
           }
           lockPlayedMatchModes(state);
           store.saveCareer(state);
@@ -2347,7 +2356,7 @@ async function syncLiteInner({ store, settings, log = () => {}, t }) {
     onProgress: t.ai,
     log,
   });
-  state.transferInterest = decorateTransferInterests(interests, state);
+  state.transferInterest = decorateTransferInterests(interests, state, career.teams);
   clock.lap('mercado (IA)');
 
   state.lastSync = {
@@ -4723,7 +4732,24 @@ function getTransferInterests({ store }) {
   const state = store.activeCareer();
   if (!state || !state.snapshot) return null;
   if (!state.transferInterest) return null;
-  return decorateTransferInterests(state.transferInterest, state);
+  const needsTactics = (state.transferInterest.clubs || []).some((c) => c && !c.tactics)
+    || (state.transferInterest.saveOffers || []).some((o) => o && !o.tactics)
+    || (state.transferInterest.saveInterests || []).some((it) => it && !it.tactics);
+  let careerTeams = null;
+  if (needsTactics) {
+    try {
+      const settings = store.getSettings?.();
+      if (settings?.savePath && fs.existsSync(settings.savePath)) {
+        careerTeams = readSave(settings.savePath).teams;
+      }
+    } catch { /* opcional */ }
+  }
+  const decorated = decorateTransferInterests(state.transferInterest, state, careerTeams);
+  if (careerTeams) {
+    state.transferInterest = decorated;
+    store.saveCareer(state);
+  }
+  return decorated;
 }
 
 function setTransferMode({ store, mode }) {
@@ -4783,7 +4809,7 @@ async function refreshTransferInterests({ store, settings, progress }) {
       completeFn: completeRaw,
       onProgress: t.ai,
     });
-    state.transferInterest = decorateTransferInterests(interests, state);
+    state.transferInterest = decorateTransferInterests(interests, state, career.teams);
     store.saveCareer(state);
     ok = true;
     return { state, interests: state.transferInterest };

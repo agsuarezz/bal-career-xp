@@ -7,7 +7,7 @@
 const fs = require('fs');
 const { decryptSave } = require('./pesCrypt');
 const { readPlayerProfile } = require('./playerProfile');
-const { readPhase } = require('./formations');
+const { readPhase, readTactics, summarizeTeamTactics, PHASE } = require('./formations');
 const { readTraining } = require('./training');
 const { saveLayout, plausibleId } = require('./layout');
 
@@ -146,6 +146,7 @@ function readTeams(d, L) {
     team.index = k;
     // Formation de la tactique A (1re phase), celle du plan de jeu : voir formations.js.
     team.formation = readPhase(d, o + TACTIC_A);
+    team.tactics = summarizeTeamTactics(team.formation, readTactics(d, o + TACTIC_A + 3 * PHASE));
     const c = L.coach == null ? -1 : L.coach + COACH_STRIDE * team.slot;
     if (c >= 8 && c + 0x40 < d.length && d.readUInt32LE(c - 8) === team.slot) {
       team.coach = prettyName(cstr(d, c, 0x40)) || null;

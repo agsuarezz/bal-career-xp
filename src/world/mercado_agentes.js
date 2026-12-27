@@ -981,6 +981,7 @@ function buildClubDirectory(career, snapshot, leaguesCfg, clubLevelsCfg, db, use
       levelSource: levelInfo.levelSource,
       xiResolved: levelInfo.xiResolved,
       xiTotal: levelInfo.xiTotal,
+      tactics: t.tactics || null,
     });
   }
   return list;
@@ -1238,6 +1239,7 @@ function generateShortlist(state, snapshot, career = null, { dataDir = null, db 
       fitScore: round2(ev.fitScore + stickyBonus + rollJit + tie),
       positionalFit: ev.positionalFit,
       archetypeMatch: archetype || 'libre',
+      tactics: club.tactics || null,
       wasPrev,
     });
   }
@@ -1382,6 +1384,7 @@ function validateFl27Offer(state, snapshot, career = null, { clubRef = null, clu
     criteria: ev.criteria,
     positionalFit: ev.positionalFit,
     archetype: archetype || null,
+    tactics: club.tactics || null,
   };
 }
 
@@ -1586,6 +1589,14 @@ function getMercadoAgentesView(state, snapshot, career = null, { dataDir = null,
     generateShortlist(state, snapshot, career, { dataDir, db });
   }
 
+  if (career?.teams) {
+    for (const c of ma.shortlist || []) {
+      if (c && !c.tactics && c.clubRef != null) {
+        c.tactics = career.teams.get(Number(c.clubRef))?.tactics || null;
+      }
+    }
+  }
+
   const fl27Offers = (snapshot?.player?.offers || [])
     .filter((o) => o && o.status === 'pending')
     .map((o) => {
@@ -1595,7 +1606,8 @@ function getMercadoAgentesView(state, snapshot, career = null, { dataDir = null,
           validation = validateFl27Offer(state, snapshot, career, { clubRef: o.clubRef, clubQuery: o.club }, { dataDir, db });
         } catch { /* sin detalle */ }
       }
-      return { ...o, validation };
+      const tactics = validation?.tactics || (career?.teams && o.clubRef != null ? career.teams.get(Number(o.clubRef))?.tactics || null : null);
+      return { ...o, validation, tactics };
     });
 
   return {
