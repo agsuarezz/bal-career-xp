@@ -17,6 +17,7 @@ const { safeSaveWrite } = require('./safeWrite');
 const { PLAYER_REC } = require('./blReader');
 const { readPlayerProfile } = require('./playerProfile');
 const { readTraining, skillName } = require('./training');
+const { findWesysPlayerRecord, commitWesysRecord } = require('./abilityWrite');
 const { gameRunning: defaultGameRunning } = require('./offerRedirect');
 
 const PROFILE_BEFORE_ID = 48;
@@ -24,6 +25,7 @@ const PROFILE_SIZE = 376;
 const SKILL_BITS_FROM = 28;
 const SKILL_MIN = 67;
 const SKILL_MAX = 107;
+const WESYS_SKILL_BIT_BASE = 136; // bitOff = 136 + code -> byte 25 bit 3 (code 67) .. byte 30 bit 3 (code 107)
 const OFFICIAL_SKILL_CAP = 10;
 
 const PROFILE_GUARD_FIELDS = [
@@ -51,6 +53,48 @@ function readOwnedSkills(d, profileAt) {
     if (readSkillBit(d, profileAt, c)) out.push(c);
   }
   return out;
+}
+
+function readWesysSkillsFromRec(recBuf) {
+  const out = [];
+  for (let c = SKILL_MIN; c <= SKILL_MAX; c++) {
+    const bitOff = WESYS_SKILL_BIT_BASE + c;
+    if ((recBuf[bitOff >> 3] >> (bitOff & 7)) & 1) out.push(c);
+  }
+  return out;
+}
+
+function readWesysPlayerSkills(d, playerId) {
+  const found = findWesysPlayerRecord(d, playerId);
+  if (!found) return null;
+  return readWesysSkillsFromRec(found.recBuf);
+}
+
+function writeWesysPlayerSkills(d, playerId, expectedOwned) {
+  const found = findWesysPlayerRecord(d, playerId);
+  if (!found) return false;
+  const patchedRec = Buffer.from(found.recBuf);
+  const firstOff = (WESYS_SKILL_BIT_BASE + SKILL_MIN) >> 3; // 25
+  const lastOff = (WESYS_SKILL_BIT_BASE + SKILL_MAX) >> 3;  // 30
+  const firstNonSkillBefore = patchedRec[firstOff] & 0x07;
+  const lastNonSkillBefore = patchedRec[lastOff] & 0xF0;
+  const ownedSet = new Set(expectedOwned);
+
+  for (let c = SKILL_MIN; c <= SKILL_MAX; c++) {
+    const bitOff = WESYS_SKILL_BIT_BASE + c;
+    const byteOff = bitOff >> 3;
+    const mask = 1 << (bitOff & 7);
+    patchedRec[byteOff] = ownedSet.has(c) ? (patchedRec[byteOff] | mask) : (patchedRec[byteOff] & ~mask);
+  }
+
+  if ((patchedRec[firstOff] & 0x07) !== firstNonSkillBefore || (patchedRec[lastOff] & 0xF0) !== lastNonSkillBefore) {
+    throw new Error('Protección de integridad activada en bits adyacentes WESYS: no se ha guardado nada.');
+  }
+  const verifyRec = readWesysSkillsFromRec(patchedRec);
+  if (verifyRec.length !== expectedOwned.length || verifyRec.some((c, i) => c !== expectedOwned[i])) {
+    throw new Error('Error al verificar los bits de habilidades WESYS: no se ha guardado nada.');
+  }
+  return commitWesysRecord(d, found, patchedRec, 'habilidades');
 }
 
 function normalizeCodeList(list, label) {
@@ -150,13 +194,21 @@ function skillsInData(source, { playerId, add = [], remove = [] } = {}) {
     added.push(c);
   }
 
-  if (!added.length && !removed.length) {
+  const expectedOwned = [...ownedSet].sort((a, b) => a - b);
+  const beforeWesys = readWesysPlayerSkills(d, playerId);
+  const wesysNeedsSync = Boolean(
+    beforeWesys
+    && (beforeWesys.length !== expectedOwned.length || beforeWesys.some((c, i) => c !== expectedOwned[i])),
+  );
+
+  if (!added.length && !removed.length && !wesysNeedsSync) {
     throw new Error('No hay cambios de habilidades pendientes para escribir en la partida.');
   }
 
-  const expectedOwned = [...ownedSet].sort((a, b) => a - b);
+  // Sincroniza también la tabla comprimida WESYS para que FL27 muestre y conserve las habilidades en el juego.
+  const wesysUpdated = writeWesysPlayerSkills(d, playerId, expectedOwned);
 
-  // Verificación inmediata en memoria: bits ajenos, perfil completo (25 capacidades) y entrenamiento intactos.
+  // Verificación inmediata en memoria: bits ajenos, perfil completo (25 capacidades), WESYS y entrenamiento intactos.
   if ((d[firstByteOff] & 0x07) !== firstNonSkillBefore || (d[lastByteOff] & 0xF0) !== lastNonSkillBefore) {
     throw new Error('Protección de integridad activada en bits adyacentes: no se ha guardado nada.');
   }
@@ -168,6 +220,12 @@ function skillsInData(source, { playerId, add = [], remove = [] } = {}) {
   assertProfileUnchanged(beforeProf, afterProf);
   const afterTraining = readTraining(d, profileAt);
   assertTrainingConsistent(beforeTraining, afterTraining, expectedOwned);
+  if (wesysUpdated) {
+    const afterWesys = readWesysPlayerSkills(d, playerId);
+    if (!afterWesys || afterWesys.length !== expectedOwned.length || afterWesys.some((c, i) => c !== expectedOwned[i])) {
+      throw new Error('Error al verificar las habilidades en la tabla WESYS: no se ha guardado nada.');
+    }
+  }
 
   const unlockedTrainedSkill = beforeTraining?.skill && added.includes(beforeTraining.skill.code)
     ? beforeTraining.skill.code
@@ -179,11 +237,13 @@ function skillsInData(source, { playerId, add = [], remove = [] } = {}) {
     after: expectedOwned,
     added,
     removed,
+    wesysUpdated,
     overCap: expectedOwned.length > OFFICIAL_SKILL_CAP,
     unlockedTrainedSkill,
     changes: [
       ...added.map((c) => `+${skillName(c) || c} (${c})`),
       ...removed.map((c) => `-${skillName(c) || c} (${c})`),
+      ...(wesysNeedsSync && !added.length && !removed.length ? ['WESYS sincronizado'] : []),
     ],
   };
 }
@@ -217,6 +277,7 @@ function applySkillChanges({
   let beforeProf = null;
   let beforeTraining = null;
   let expectedOwned = null;
+  let hadWesys = false;
 
   const { result, backup } = safeSaveWrite({
     savePath,
@@ -229,6 +290,7 @@ function applySkillChanges({
       beforeTraining = readTraining(data, profileAt);
       const r = skillsInData(data, { playerId, add, remove });
       expectedOwned = r.after;
+      hadWesys = Boolean(r.wesysUpdated);
       return r;
     },
     check: (d) => {
@@ -237,6 +299,12 @@ function applySkillChanges({
       const afterOwned = readOwnedSkills(d, profileAt);
       if (afterOwned.length !== expectedOwned.length || afterOwned.some((c, i) => c !== expectedOwned[i])) {
         return false;
+      }
+      if (hadWesys) {
+        const afterWesys = readWesysPlayerSkills(d, playerId);
+        if (!afterWesys || afterWesys.length !== expectedOwned.length || afterWesys.some((c, i) => c !== expectedOwned[i])) {
+          return false;
+        }
       }
       const afterProf = readPlayerProfile(d, PLAYER_REC);
       if (!afterProf || !beforeProf) return false;
@@ -276,6 +344,7 @@ module.exports = {
   readSkillBit,
   writeSkillBit,
   readOwnedSkills,
+  readWesysPlayerSkills,
   isValidSkillCode,
   SKILL_BITS_FROM,
   SKILL_MIN,

@@ -25,6 +25,7 @@ const { readCareer, PLAYER_REC } = require('./blReader');
 const { readPlayerProfile } = require('./playerProfile');
 const { redirectInData, gameRunning: defaultGameRunning } = require('./offerRedirect');
 const { transferInData, rosterAt, teamOffset, messagesAt, ARRIVAL } = require('./influenceWrite');
+const { readWesysPlayerClub, syncWesysPlayerClub } = require('./abilityWrite');
 
 const PLAYER_CLUB = 0xB7E3C0;       // PLAYER_REC + 0xFC: club actual del jugador BAL
 const MATCH_TABLE = 0x329B08;       // start of match table in standard BL layout
@@ -522,6 +523,14 @@ function repairClubScheduleInData(source, { playerId = null, gameDate = null } =
   }
 
   const d = Buffer.from(source);
+  const prevClubSaved = d.readUInt32LE(PLAYER_CLUB + PREV_CLUB_REL);
+  if (syncWesysPlayerClub(d, pid, {
+    fromRef: prevClubSaved && prevClubSaved !== 0xFFFFFFFF ? prevClubSaved : null,
+    toRef: clubRef,
+    gameDate: null,
+  })) {
+    // WESYS real-player club record resynced to current BAL club
+  }
   const sched = syncBalScheduleAndClubSlot(d, {
     fromRef: clubRef,
     toRef: clubRef,
@@ -796,6 +805,8 @@ function acceptTransferInSave({
       if (ra.some((p) => p.id === pid)) return false;
       if (rb.at(-1)?.id !== pid) return false;
       if (d[aOff + ROSTER_COUNT_OFFSET] !== ra.length || d[bOff + ROSTER_COUNT_OFFSET] !== rb.length) return false;
+      const wesysClub = readWesysPlayerClub(d, pid);
+      if (wesysClub && wesysClub.clubRef !== targetRef) return false;
       if (arrivalMessageType !== null) {
         const msgStart = messagesAt(d);
         if (msgStart < 0) return false;

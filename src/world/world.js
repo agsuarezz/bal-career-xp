@@ -27,7 +27,7 @@ const { applyAbilityUpgrades } = require('../save/abilityWrite');
 const { applySkillChanges } = require('../save/skillWrite');
 const { applyFormArrow, formArrowLabelEs } = require('../save/formArrowWrite');
 const { FORM_ARROWS } = require('../save/playerProfile');
-const { acceptTransferInSave, repairClubScheduleInSave } = require('../save/transferAcceptWrite');
+const { acceptTransferInSave, repairClubScheduleInSave, inspectTransferPlan } = require('../save/transferAcceptWrite');
 const {
   computeXpSummary, lockPlayedMatchModes, setXpMode, queueXpUpgrade, unqueueXpUpgrade, resetXpPending, commitXpPending,
   queueSkillAdd, queueSkillRemove, unqueueSkill, resetSkillPending, setSkillCapMode, commitSkillPending,
@@ -5747,6 +5747,56 @@ function refreshMercadoShortlist({ store, settings } = {}) {
   return getMercadoAgentes({ store, settings: stg });
 }
 
+function resolveAgentesSavePlan({ state, settings, career, targetRef, action = 'accept_validated' }) {
+  const refNum = Number(targetRef);
+  const gameDate = career?.save?.date || state?.snapshot?.gameDate || null;
+  const ws = getTransferWindowStatus(gameDate, career?.transferWindows || state?.snapshot?.windows || null);
+  const currentClubRef = Number(career?.club?.ref ?? state?.snapshot?.club?.ref ?? 0);
+  const isCurrentClub = Number.isFinite(refNum) && refNum > 0 && refNum === currentClubRef;
+  let isPlayable = true;
+  if (career?.teams && Number.isFinite(refNum) && refNum > 0) {
+    try {
+      const { clubs } = listAllPlayableClubs(career, state?.snapshot, state);
+      isPlayable = clubs.some((c) => Number(c.clubRef) === refNum);
+    } catch { isPlayable = true; }
+  }
+  const today = state?.snapshot?.gameDate || new Date().toISOString().slice(0, 10);
+  const season = String(state?.snapshot?.season || today.slice(0, 4));
+  const decisionId = Number.isFinite(refNum) && refNum > 0 ? `offer_dec:${action}:${season}:${refNum}` : null;
+  const alreadyDecisionClaimed = Boolean(decisionId && (state?.mercadoAgentes?.claimedIds || []).includes(decisionId));
+
+  let plan = null;
+  let planError = null;
+  if (settings?.savePath && Number.isFinite(refNum) && refNum > 0 && !isCurrentClub && isPlayable) {
+    try {
+      plan = inspectTransferPlan({
+        savePath: settings.savePath,
+        playerId: state?.snapshot?.player?.id ?? null,
+        toRef: refNum,
+      });
+    } catch (err) {
+      planError = err?.message || String(err);
+    }
+  }
+
+  return {
+    canApplyToSave: Boolean(settings?.savePath && Number.isFinite(refNum) && refNum > 0 && !isCurrentClub && isPlayable && plan),
+    isCurrentClub,
+    isPlayable,
+    mode: plan?.mode || (isCurrentClub ? 'current_club' : (!isPlayable ? 'not_playable' : 'unavailable')),
+    redirectFromClub: plan?.redirectFromClub || null,
+    redirectOfferId: plan?.redirectOfferId ?? null,
+    windowOpen: Boolean(ws?.open),
+    windowPeriod: ws?.period || null,
+    windowLabel: ws?.label || '',
+    windowMessage: ws?.message || '',
+    nextWindow: ws?.nextWindow || null,
+    gameDate,
+    alreadyDecisionClaimed,
+    error: planError,
+  };
+}
+
 function validateMercadoFl27Offer(ctx, payloadArg) {
   const store = ctx?.store;
   const stg = ctx?.settings || store.getSettings?.() || {};
@@ -5756,6 +5806,13 @@ function validateMercadoFl27Offer(ctx, payloadArg) {
   if (!state || !state.snapshot) throw new Error('Sincroniza tu partida una primera vez.');
   const { career, db } = resolveAgentesContext(stg);
   const validation = validateFl27Offer(state, state.snapshot, career, { clubRef, clubQuery }, { dataDir: store?.dir || null, db });
+  validation.savePlan = resolveAgentesSavePlan({
+    state,
+    settings: stg,
+    career,
+    targetRef: validation.clubRef,
+    action: validation.valid ? 'accept_validated' : 'force_vetoed',
+  });
   return { validation, ...getMercadoAgentes({ store, settings: stg }) };
 }
 
@@ -5763,13 +5820,138 @@ function applyMercadoOfferDecision(ctx, payloadArg) {
   const store = ctx?.store;
   const stg = ctx?.settings || store.getSettings?.() || {};
   const payload = payloadArg !== undefined ? payloadArg : ctx;
-  const { clubRef = null, clubName = '', league = '', action = 'accept_validated' } = payload || {};
+  const {
+    clubRef = null,
+    clubName = '',
+    league = '',
+    action = 'accept_validated',
+    applyToSave = true,
+    saveMode = 'auto',
+    allowOutOfWindow = false,
+  } = payload || {};
   const state = store.activeCareer();
   if (!state || !state.snapshot) throw new Error('Sincroniza tu partida una primera vez.');
+  const dataDir = store?.dir || null;
   const { career, db } = resolveAgentesContext(stg);
-  const decision = applyOfferDecision(state, state.snapshot, career, { clubRef, clubName, league, action }, { dataDir: store?.dir || null, db });
+
+  const preSnapshot = state.snapshot;
+  const preCareer = career;
+  let preValidation = null;
+  if (career?.teams || (state.mercadoAgentes?.shortlist || []).some((c) => Number(c.clubRef) === Number(clubRef))) {
+    try {
+      preValidation = validateFl27Offer(state, preSnapshot, preCareer, { clubRef, clubQuery: clubName }, { dataDir, db });
+    } catch { /* fallback to passed args */ }
+  }
+
+  const targetRef = Number(clubRef ?? preValidation?.clubRef);
+  const shouldApplyToSave = applyToSave !== false && saveMode !== 'record_only';
+  let saveResult = null;
+
+  if (shouldApplyToSave) {
+    if (!stg?.savePath) throw new Error('No hay ninguna partida de Football Life 2027 seleccionada en los ajustes.');
+    if (!Number.isFinite(targetRef) || targetRef <= 0) throw new Error('Club destino no válido para aplicar en Football Life 2027.');
+    const curClubRef = Number(preCareer?.club?.ref ?? preSnapshot.club?.ref ?? 0);
+    if (targetRef === curClubRef) throw new Error('Ese ya es tu club actual en la partida.');
+
+    if (preCareer?.teams) {
+      const { clubs } = listAllPlayableClubs(preCareer, preSnapshot, state);
+      if (!clubs.some((c) => Number(c.clubRef) === targetRef)) {
+        const targetLabel = preValidation?.clubName || clubName || `Club ${targetRef >>> 14}`;
+        throw new Error(`${targetLabel} no es un club jugable válido para fichar (no puedes fichar por una selección).`);
+      }
+    }
+
+    const plan = inspectTransferPlan({
+      savePath: stg.savePath,
+      playerId: preSnapshot.player?.id ?? null,
+      toRef: targetRef,
+    });
+    const reqMode = saveMode === 'offer' ? 'offer' : (saveMode === 'direct' ? 'direct' : 'auto');
+    if (reqMode === 'offer' && plan.mode !== 'offer_redirect' && plan.mode !== 'already_offered') {
+      throw new Error('No hay ninguna otra oferta activa con dossier en tu partida para convertirla en oferta oficial de ese club (FL27 ignora ofertas creadas desde cero sin dossier interno). Usa «Fichar en FL27 (traspaso directo)» para cambiar de club directamente.');
+    }
+
+    const willDirectTransfer = plan.mode === 'direct_transfer' || reqMode === 'direct';
+    const ws = getTransferWindowStatus(
+      preCareer?.save?.date || preSnapshot.gameDate,
+      preCareer?.transferWindows || preSnapshot.windows,
+    );
+    if (willDirectTransfer && !ws.open && !allowOutOfWindow && state.transferMode !== 'arcade') {
+      throw new Error(ws.message || 'El mercado de fichajes está cerrado en la partida.');
+    }
+
+    const backupDir = path.join(store.dir, 'careers', state.careerId, 'backups');
+    saveResult = acceptTransferInSave({
+      savePath: stg.savePath,
+      backupDir,
+      playerId: preSnapshot.player?.id ?? null,
+      toRef: targetRef,
+      mode: reqMode,
+      offerId: plan.redirectOfferId ?? null,
+      allowGameOpen: Boolean(stg?.allowMainMenuSave),
+    });
+  }
+
+  const decision = applyOfferDecision(
+    state,
+    preSnapshot,
+    preCareer,
+    {
+      clubRef: Number.isFinite(targetRef) && targetRef > 0 ? targetRef : clubRef,
+      clubName: preValidation?.clubName || clubName,
+      league: preValidation?.league || league,
+      action,
+      saveResult,
+      preValidation,
+    },
+    { dataDir, db },
+  );
+
+  if (saveResult && (saveResult.mode === 'direct_transfer' || saveResult.mode === 'offer_redirect')) {
+    try {
+      const updatedCareer = readSave(stg.savePath);
+      const updatedDb = playerDb(updatedCareer, stg, () => {});
+      const updatedSnapshot = buildSnapshot(updatedCareer, updatedDb || null);
+      state.snapshot = updatedSnapshot;
+      state.syncedSnapshot = updatedSnapshot;
+      if (saveResult.mode === 'direct_transfer') {
+        archiveSeason(state, updatedSnapshot);
+        reconcileSeasonLogsFromCareer(state, updatedCareer, updatedSnapshot);
+        lockPlayedMatchModes(state);
+        try { refreshEmblems({ state, career: updatedCareer, settings: stg, store }); } catch { /* opcional */ }
+        try {
+          keyFixtures.syncKeyFixtures(state, updatedSnapshot, {
+            careerMatches: updatedCareer.matches || [],
+            dataDir,
+          });
+          challenges.syncChallenges(state, updatedSnapshot, stg, { dataDir });
+        } catch { /* opcional */ }
+      }
+      syncMercadoAgentes(state, updatedSnapshot, updatedCareer, { dataDir, db: updatedDb });
+      if (state.transferInterest && saveResult.mode === 'direct_transfer') {
+        const at = new Date().toISOString();
+        state.transferInterest.lastAccepted = {
+          clubRef: saveResult.toRef,
+          clubName: saveResult.toClub,
+          at,
+          mode: saveResult.mode,
+          backup: saveResult.backup || null,
+          message: saveResult.message,
+          shirt: saveResult.shirt ?? null,
+        };
+        state.transferInterest.clubs = (state.transferInterest.clubs || []).map((c) => (
+          Number(c.clubRef) === Number(saveResult.toRef)
+            ? { ...c, accepted: true, acceptedAt: at }
+            : c
+        ));
+        state.transferInterest = decorateTransferInterests(state.transferInterest, state, updatedCareer.teams);
+      }
+    } catch { /* no fatídico: la escritura del guardado ya pasó la verificación */ }
+  }
+
+  state.resolvedCareerRecords = resolveCareerRecords(state);
   store.saveCareer(state);
-  return { decision, ...getMercadoAgentes({ store, settings: stg }) };
+  return { state, decision, saveResult, ...getMercadoAgentes({ store, settings: stg }) };
 }
 
 module.exports = { getTransferInterests, setTransferMode, listTransferClubs, refreshTransferInterests, acceptTransferInterest, repairTransferSchedule, getMercadoAgentes, saveMercadoAgentesConfig, signMercadoAgent, renewMercadoAgent, saveMercadoClubLevels, refreshMercadoShortlist, validateMercadoFl27Offer, applyMercadoOfferDecision, generateMercadoNarrative, getXpProgression, xpSetMode, xpQueue, xpUnqueue, xpReset, xpApply, xpSkillAdd, xpSkillRemove, xpSkillUnqueue, xpSkillReset, xpSkillCap, xpSkillApply, formArrowSet, formArrowApply, startLifeInterview, submitLifeInterview, answerLifeMediaOffer, diffBio, addHooks, getNarrativeMemory, dismissNarrativeArc, clearNarrativeQuestions, savePrivacy, savePersona, updateAgent, generateBackstory, saveSquadBirthdays, resetCareer, saveNationalPaper, saveClubAlias, saveLifeEvents, calibrateCareerLifeHub, buyLifeAsset, sellLifeAsset, getSponsorCatalog, addLifeSponsor, updateLifeSponsor, removeLifeSponsor, answerLifeSponsorOffer, answerLifeBiddingWar, answerLifeOneTimeDeal, completeLifeObligation, rescheduleLifeObligation, doLifeAction, answerLifeDilemma, setLifeMedia, ensureLifeHub, calendarAdvance, getCalendarAgenda, resolveLifeCalendarDecision, flipCalendarBirthdayShift, scheduleCalendarActivity, runDailyAiPulse, calendarSetMode, calendarAddEvent, calendarRemoveEvent, applyLifeSaveEffects, dismissLifeSaveEffects, getKeyFixturesAndChallenges, toggleKeyFixtureManual, saveCompetitionConfig, generateKeyChallengeNarratives, noteKeyMemory, privacyMapFor, previewMasked, getAiAuditLog, conductApply, pollOptions, pollPercents, bigEdition, pressPanel, emitInterviewSilenceReactions, transcribeDictation, chatFacts, kopInteractionFacts, pressFacts, mailReplyFacts, gameDirFor, loadScores, addEditionPosts, writeDiscussions, writeTransversale, transversaleDesk, transversaleFacts, pressMoments, transversalePlan, articleProblems, loadState, refreshEmblems, followAccount, updateProfile, PROFILE_COLORS, sync, post, likePost, repostPost, replyToPost, replyMail, sendDm, sendHuddle, readHuddle, newCareerInfo, factsFor, refreshMedia, openPress, submitPress, skipPress, alteredQuotes, mentionDirectory, setAgentStance, setTransferRequest, redirectOffer, transversaleBrief, influenceView, influenceSearch, influenceRequest, influenceApply };

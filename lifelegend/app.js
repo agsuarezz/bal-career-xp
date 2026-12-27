@@ -8180,7 +8180,7 @@ function xpProgressionCard(s) {
       <div class="sc-tile"><small>Media estimada</small><b class="xp-ovr">${ovrHtml}</b></div>
       <div class="sc-tile xp-tile-gold"><small>XP disponible</small><b>${fmtNum(xp.available)} XP</b></div>
       <div class="sc-tile"><small>XP ganada (${xp.matchesCount} PJ)</small><b>${fmtNum(xp.earned)} XP</b>${subParts.length ? `<em class="xp-bonus-sub">${esc(subParts.join(' · '))}</em>` : ''}</div>
-      <div class="sc-tile"><small>XP gastada</small><b>${fmtNum(xp.spent + xp.pendingCost)} XP</b></div>
+      <div class="sc-tile"><small>XP gastada</small><b>${fmtNum(xp.spent + xp.pendingCost + (xp.pendingSkillCost || 0))} XP</b></div>
     </div>
     ${pendingBanner}
     <div class="xp-grid">${famBlocks}</div>
@@ -10953,6 +10953,8 @@ let agentesCache = { key: null, data: null, loading: null, error: null };
 let agBusy = false;
 let agOfferQuery = '';
 let agValidationResult = null;
+let agDecisionFeedback = null;
+let agScrollToValidator = false;
 
 const AG_ARCHETYPE_INFO = {
   nacional: { label: 'Especialista nacional', regions: 'Liga y país actual', pros: 'Prioriza clubes del país con rápida adaptación', risks: 'Sin alcance en ligas extranjeras' },
@@ -11546,7 +11548,38 @@ function renderMercadoAgentes(page) {
     : `<p class="fineprint">No hay ofertas abiertas en tu partida ahora mismo. Puedes escribir cualquier club real de FL27 para evaluarlo.</p>`;
 
   const vRes = agValidationResult;
-  const vBoxHtml = vRes ? `<div class="ag-val-box ${vRes.valid ? 'is-valid' : 'is-vetoed'}">
+  const sp = vRes?.savePlan || null;
+  const spMode = sp?.mode || null;
+  const canWriteSave = Boolean(sp?.canApplyToSave && !sp?.isCurrentClub);
+  const spChipsHtml = sp ? `<div class="ag-agent-meta">
+      ${sp.isCurrentClub
+        ? '<span class="mk-chip warn">Ya es tu club actual</span>'
+        : spMode === 'already_offered'
+          ? '<span class="mk-chip win">FL27: Oferta real ya recibida</span>'
+          : spMode === 'offer_redirect'
+            ? `<span class="mk-chip win">FL27: Oferta redirigible (${esc(sp.redirectFromClub || 'activa')})</span>`
+            : spMode === 'direct_transfer'
+              ? '<span class="mk-chip">FL27: Listo para traspaso directo</span>'
+              : '<span class="mk-chip warn">FL27: Sin acceso a la partida</span>'}
+      ${sp.windowOpen
+        ? `<span class="mk-chip win">${esc(sp.windowLabel || 'Mercado abierto')}</span>`
+        : `<span class="mk-chip warn">${esc(sp.windowLabel || 'Mercado cerrado')}</span>`}
+    </div>` : '';
+  const spNoteText = !sp
+    ? ''
+    : sp.isCurrentClub
+      ? 'Ya juegas actualmente en este club dentro de Football Life 2027.'
+      : !sp.isPlayable
+        ? 'No es un club jugable (no se puede fichar por una selección nacional).'
+        : spMode === 'already_offered'
+          ? `${vRes.clubName} ya te ha enviado una oferta real en Football Life 2027. Ábrelo desde el juego en Negociaciones para firmarla.`
+          : spMode === 'offer_redirect'
+            ? `Hay una oferta activa de ${sp.redirectFromClub || 'otro club'} con dossier en tu partida: puedes enviarla como oferta oficial de ${vRes.clubName} a FL27 (o fichar directo).`
+            : spMode === 'direct_transfer'
+              ? `No hay otra oferta externa con dossier en la partida para convertirla en oferta de ${vRes.clubName} (FL27 ignora ofertas creadas desde cero sin dossier interno). Puedes aplicar el traspaso directo al club en FL27${sp.windowOpen ? '.' : ` (${sp.windowMessage || 'mercado cerrado hasta la próxima ventana'}).`}`
+              : (sp.error || 'No se pudo inspeccionar el archivo guardado de FL27.');
+
+  const vBoxHtml = vRes ? `<div class="ag-val-box ${vRes.valid ? 'is-valid' : 'is-vetoed'}" id="ag-val-box">
     <div class="ag-val-head">
       <div>
         <h3>${esc(vRes.clubName || 'Club')} · ${esc(vRes.league || 'Liga')}</h3>
@@ -11565,20 +11598,40 @@ function renderMercadoAgentes(page) {
       <span class="mk-chip ${vRes.criteria.agentOk ? 'win' : 'warn'}">Agente ${vRes.criteria.agentOk ? '✓' : '✕'}</span>
       ${vRes.criteria.roleOk !== undefined ? `<span class="mk-chip ${vRes.criteria.roleOk ? 'win' : 'warn'}">Rol ${vRes.criteria.roleOk ? '✓' : '✕'}</span>` : ''}
     </div>` : ''}
+    ${spChipsHtml}
+    ${spNoteText ? `<p class="fineprint">${esc(spNoteText)}</p>` : ''}
     <div class="ag-val-acts">
+      ${canWriteSave && spMode === 'offer_redirect'
+        ? `<button type="button" class="btn primary" id="ag-dec-offer"${agBusy ? ' disabled' : ''}>${vRes.valid ? 'Enviar oferta oficial a FL27 (+XP / +Rep)' : 'Forzar envío de oferta a FL27 (penalización)'}</button>`
+        : ''}
       ${vRes.valid
-        ? `<button type="button" class="btn primary" id="ag-dec-accept"${agBusy ? ' disabled' : ''}>Aceptar oferta validada (+XP / +Rep)</button>`
-        : `<button type="button" class="btn ml-danger" id="ag-dec-force"${agBusy ? ' disabled' : ''}>Forzar oferta vetada (penalización)</button>`}
+        ? (canWriteSave && spMode !== 'already_offered'
+            ? `<button type="button" class="btn ${spMode === 'offer_redirect' ? 'ch-toggle-btn' : 'primary'}" id="ag-dec-accept"${agBusy ? ' disabled' : ''}>Aceptar y Fichar en FL27 (+XP / +Rep)</button>`
+            : `<button type="button" class="btn primary" id="ag-dec-accept"${agBusy ? ' disabled' : ''}>Registrar oferta validada (+XP / +Rep)</button>`)
+        : (canWriteSave && spMode !== 'already_offered'
+            ? `<button type="button" class="btn ml-danger" id="ag-dec-force"${agBusy ? ' disabled' : ''}>Forzar fichaje en FL27 (penalización)</button>`
+            : `<button type="button" class="btn ml-danger" id="ag-dec-force"${agBusy ? ' disabled' : ''}>Registrar oferta vetada (penalización)</button>`)}
+      ${canWriteSave && spMode !== 'already_offered'
+        ? `<button type="button" class="btn" id="ag-dec-record"${agBusy ? ' disabled' : ''}>Solo registrar en BalCareer</button>`
+        : ''}
     </div>
   </div>` : '';
 
-  const validatorHtml = `<section class="ag-card">
+  const agDecisionBannerHtml = agDecisionFeedback
+    ? `<div class="mk-banner ${agDecisionFeedback.kind}" role="status" id="ag-dec-banner">
+        <div><b>${esc(agDecisionFeedback.title)}</b><p>${esc(agDecisionFeedback.body)}</p></div>
+        <button type="button" class="btn" id="ag-dec-banner-close">Cerrar</button>
+      </div>`
+    : '';
+
+  const validatorHtml = `<section class="ag-card" id="ag-val-panel">
     <div class="ag-card-head">
       <div>
         <h2>Comprobar oferta de FL27</h2>
-        <span class="ch-card-sub">Evalúa al instante si una oferta del juego encaja con tu proyecto o queda vetada por tu agente.</span>
+        <span class="ch-card-sub">Evalúa al instante si una oferta del juego encaja con tu proyecto y envía oferta o ficha directamente en Football Life 2027.</span>
       </div>
     </div>
+    ${agDecisionBannerHtml}
     ${fl27ChipsHtml}
     <datalist id="ag-clubs-dl">${playableClubs.map((c) => `<option value="${esc(c.clubName)}">${esc(c.league || '')}</option>`).join('')}</datalist>
     <div class="ag-val-row">
@@ -11788,13 +11841,15 @@ function renderMercadoAgentes(page) {
     };
   }
 
-  const runValidate = async ({ clubRef = null, clubQuery = '' } = {}) => {
+  const runValidate = async ({ clubRef = null, clubQuery = '', scroll = false } = {}) => {
     if (agBusy || !live?.validateMercadoFl27Offer) return;
     if (clubRef == null && !String(clubQuery || '').trim()) {
       toast('Escribe el nombre de un club o elige una oferta de FL27.', true);
       return;
     }
     agBusy = true;
+    agDecisionFeedback = null;
+    if (scroll) agScrollToValidator = true;
     render();
     try {
       const res = await live.validateMercadoFl27Offer({ clubRef: clubRef != null && clubRef !== '' ? Number(clubRef) : null, clubQuery });
@@ -11803,12 +11858,22 @@ function renderMercadoAgentes(page) {
       if (clubQuery) agOfferQuery = clubQuery;
     } catch (err) {
       agValidationResult = null;
+      agScrollToValidator = false;
       toast(err?.message || 'No se pudo validar el club.', true);
     } finally {
       agBusy = false;
-      if (current === 'agentes') render();
+      if (current === 'agentes') {
+        render();
+        if (agScrollToValidator) {
+          agScrollToValidator = false;
+          page.querySelector('#ag-val-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }
     }
   };
+
+  const decBannerClose = page.querySelector('#ag-dec-banner-close');
+  if (decBannerClose) decBannerClose.onclick = () => { agDecisionFeedback = null; render(); };
 
   const qInput = page.querySelector('#ag-offer-query');
   if (qInput) {
@@ -11823,26 +11888,57 @@ function renderMercadoAgentes(page) {
       const ref = b.dataset.agvalref;
       const name = b.dataset.agvalname || '';
       if (name) agOfferQuery = name;
-      runValidate({ clubRef: ref ? Number(ref) : null, clubQuery: name });
+      runValidate({ clubRef: ref ? Number(ref) : null, clubQuery: name, scroll: true });
     };
   });
 
-  const runDecision = async (action) => {
+  const runDecision = async (action, { applyToSave = true, saveMode = 'auto' } = {}) => {
     if (agBusy || !agValidationResult || !live?.applyMercadoOfferDecision) return;
+    const spDec = agValidationResult.savePlan || null;
+    const canSave = Boolean(applyToSave && spDec?.canApplyToSave && !spDec?.isCurrentClub && spDec?.mode !== 'already_offered');
     const isForce = action === 'force_vetoed';
+    const isOfferSend = canSave && saveMode === 'offer' && spDec?.mode === 'offer_redirect';
+    const outOfWindowDirect = Boolean(canSave && !isOfferSend && spDec && !spDec.windowOpen);
     const penDesc = maSettings.vetoedPenaltyMode === 'xp'
       ? `−${maSettings.vetoedPenalty?.xp ?? 120} XP`
       : `−${maSettings.vetoedPenalty?.reputation ?? 10} puntos de reputación`;
+    const gameReqLine = settings?.allowMainMenuSave
+      ? `• ⚠️ ${MAIN_MENU_WARN_SHORT}`
+      : '• Football Life 2027 debe estar CERRADO (se creará una copia de seguridad automática).';
+
+    let confirmTitle;
+    let confirmBody;
+    let confirmOk;
+    if (!canSave) {
+      confirmTitle = isForce ? `¿Registrar oferta vetada (${agValidationResult.clubName})?` : `¿Registrar oferta validada (${agValidationResult.clubName})?`;
+      confirmBody = isForce
+        ? `Tu representante ha vetado esta operación.\n\nSolo se registrará en BalCareer y se aplicará la penalización configurada (${penDesc}), sin modificar tu archivo de Football Life 2027.`
+        : `Se registrará el acuerdo con ${agValidationResult.clubName} en BalCareer (+XP, +reputación y +2 relación técnico), sin modificar Football Life 2027.`;
+      confirmOk = isForce ? 'Solo registrar penalización' : 'Solo registrar';
+    } else if (isOfferSend) {
+      confirmTitle = isForce ? `¿Forzar envío de oferta de ${agValidationResult.clubName} a FL27?` : `¿Enviar oferta oficial de ${agValidationResult.clubName} a FL27?`;
+      confirmBody = `LifeLegend redirigirá tu oferta pendiente de ${spDec.redirectFromClub || 'otro club'} hacia ${agValidationResult.clubName} dentro de Football Life 2027 para que la firmes en Negociaciones.\n\n`
+        + (isForce ? `• Advertencia del agente: se aplicará la penalización (${penDesc}).\n` : `• Recompensa del agente: +XP, +reputación y +2 relación técnico.\n`)
+        + `${gameReqLine}`;
+      confirmOk = isForce ? 'Forzar oferta en FL27' : 'Enviar oferta a FL27';
+    } else {
+      confirmTitle = isForce ? `¿Forzar fichaje directo por ${agValidationResult.clubName} en FL27?` : `¿Fichar por ${agValidationResult.clubName} en FL27?`;
+      confirmBody = `LifeLegend aplicará tu traspaso a ${agValidationResult.clubName} directamente en tu partida de Football Life 2027 (plantillas, dorsal, alineación, calendario BAL y mensaje de llegada; tus 25 atributos quedan intactos).\n\n`
+        + (outOfWindowDirect ? `• ⚠️ Mercado cerrado en tu partida (${spDec.gameDate || 'fuera de ventana'}): si confirmas, el cambio de club se aplicará igualmente de inmediato.\n` : '')
+        + (isForce ? `• Advertencia del agente: se aplicará la penalización (${penDesc}).\n` : `• Recompensa del agente: +XP, +reputación y +2 relación técnico.\n`)
+        + `${gameReqLine}`;
+      confirmOk = isForce ? 'Forzar fichaje en FL27' : 'Fichar ahora en FL27';
+    }
+
     const ok = await kConfirm({
-      title: isForce ? `¿Forzar oferta vetada (${agValidationResult.clubName})?` : `¿Aceptar oferta validada (${agValidationResult.clubName})?`,
-      body: isForce
-        ? `Tu representante ha vetado esta operación.\n\nSi la fuerzas igualmente, se registrará la advertencia y se aplicará la penalización configurada (${penDesc}).`
-        : `Tu representante respalda el fichaje por ${agValidationResult.clubName}.\n\nSe registrará el hito, ganarás +XP, +reputación de mercado y +2 en relación con el técnico (en cola para escribir en partida).`,
-      ok: isForce ? 'Forzar oferta vetada' : 'Aceptar y registrar',
+      title: confirmTitle,
+      body: confirmBody,
+      ok: confirmOk,
       cancel: 'Cancelar',
     });
     if (!ok) return;
     agBusy = true;
+    agDecisionFeedback = null;
     render();
     try {
       const res = await live.applyMercadoOfferDecision({
@@ -11850,30 +11946,78 @@ function renderMercadoAgentes(page) {
         clubName: agValidationResult.clubName || '',
         league: agValidationResult.league || '',
         action,
+        applyToSave: canSave,
+        saveMode: canSave ? saveMode : 'record_only',
+        allowOutOfWindow: outOfWindowDirect,
       });
+      if (res?.state) state = res.state;
       agentesCache = { key: agentesCacheKey(), data: normalizeAgentesData(res, agentesCache.data), loading: null, error: null };
       xpCache = { key: null, data: null, loading: null };
       chCache = { key: null, data: null, loading: null, error: null };
+      mkClubsCache = { key: null, clubs: [], leagues: [], loading: false, error: null };
       const dec = res?.decision || {};
-      if (dec.alreadyClaimed) {
+      const sr = res?.saveResult || null;
+      if (sr && (sr.mode === 'direct_transfer' || sr.mode === 'offer_redirect')) {
+        if (sr.mode === 'direct_transfer') agValidationResult = null;
+        const extra = [];
+        if (sr.shirt) extra.push(`Dorsal asignado: #${sr.shirt}.`);
+        if (sr.backup) extra.push(`Copia de seguridad: ${sr.backup}`);
+        if (!dec.alreadyClaimed) {
+          extra.push(isForce
+            ? `Penalización agente: ${dec.xpDelta ? `${dec.xpDelta} XP` : `${dec.reputationDelta} rep.`}.`
+            : `Bono agente: +${dec.xpDelta || 0} XP, +${dec.reputationDelta || 0} rep.`);
+        }
+        agDecisionFeedback = {
+          kind: 'ok',
+          title: sr.mode === 'offer_redirect' ? `Oferta enviada a FL27: ${sr.toClub}` : `¡Fichaje aplicado en FL27! ${sr.toClub}`,
+          body: `${sr.message || 'Operación guardada en Football Life 2027.'}${extra.length ? ` ${extra.join(' ')}` : ''}`,
+        };
+        toast(sr.mode === 'offer_redirect' ? `Oferta oficial de ${sr.toClub} lista en FL27.` : `${sr.toClub} aplicado en Football Life 2027.`);
+      } else if (sr?.mode === 'already_offered') {
+        agDecisionFeedback = {
+          kind: 'info',
+          title: `Oferta ya disponible: ${sr.toClub}`,
+          body: sr.message || `${sr.toClub} ya te ha enviado una oferta oficial en Football Life 2027.`,
+        };
+        toast(`${sr.toClub} ya tiene una oferta abierta en FL27.`);
+      } else if (dec.alreadyClaimed) {
         toast('Esta decisión ya había sido registrada esta temporada.');
       } else {
         toast(isForce
-          ? `Oferta vetada forzada (${dec.xpDelta ? `${dec.xpDelta} XP` : `${dec.reputationDelta} rep.`}).`
-          : `Oferta validada aceptada (+${dec.xpDelta || 0} XP, +${dec.reputationDelta || 0} rep.).`);
+          ? `Oferta vetada registrada (${dec.xpDelta ? `${dec.xpDelta} XP` : `${dec.reputationDelta} rep.`}).`
+          : `Oferta validada registrada (+${dec.xpDelta || 0} XP, +${dec.reputationDelta || 0} rep.).`);
       }
     } catch (err) {
-      toast(err?.message || 'No se pudo registrar la decisión.', true);
+      const msg = err?.message || String(err);
+      const needsClose = /cerr|ferm|running|abierto|ouvert|proceso|fl20|pes20/i.test(msg);
+      agDecisionFeedback = {
+        kind: 'err',
+        title: needsClose ? 'Cierra Football Life 2027 primero' : 'No se pudo aplicar en FL27',
+        body: needsClose ? `${msg} Cierra el juego por completo, espera unos segundos y vuelve a intentarlo.` : msg,
+      };
+      toast(msg, true);
     } finally {
       agBusy = false;
       if (current === 'agentes') render();
     }
   };
 
+  const decOffer = page.querySelector('#ag-dec-offer');
+  if (decOffer) decOffer.onclick = () => runDecision(agValidationResult?.valid ? 'accept_validated' : 'force_vetoed', { applyToSave: true, saveMode: 'offer' });
   const decAccept = page.querySelector('#ag-dec-accept');
-  if (decAccept) decAccept.onclick = () => runDecision('accept_validated');
+  if (decAccept) {
+    const modeAccept = agValidationResult?.savePlan?.mode === 'offer_redirect' ? 'direct' : 'auto';
+    const applyAccept = Boolean(agValidationResult?.savePlan?.canApplyToSave && agValidationResult?.savePlan?.mode !== 'already_offered');
+    decAccept.onclick = () => runDecision('accept_validated', { applyToSave: applyAccept, saveMode: modeAccept });
+  }
   const decForce = page.querySelector('#ag-dec-force');
-  if (decForce) decForce.onclick = () => runDecision('force_vetoed');
+  if (decForce) {
+    const modeForce = agValidationResult?.savePlan?.mode === 'offer_redirect' ? 'direct' : 'auto';
+    const applyForce = Boolean(agValidationResult?.savePlan?.canApplyToSave && agValidationResult?.savePlan?.mode !== 'already_offered');
+    decForce.onclick = () => runDecision('force_vetoed', { applyToSave: applyForce, saveMode: modeForce });
+  }
+  const decRecord = page.querySelector('#ag-dec-record');
+  if (decRecord) decRecord.onclick = () => runDecision(agValidationResult?.valid ? 'accept_validated' : 'force_vetoed', { applyToSave: false, saveMode: 'record_only' });
 
   const sfxApply = page.querySelector('#ag-sfx-apply');
   if (sfxApply) {

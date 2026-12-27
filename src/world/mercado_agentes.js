@@ -1388,7 +1388,7 @@ function validateFl27Offer(state, snapshot, career = null, { clubRef = null, clu
   };
 }
 
-function applyOfferDecision(state, snapshot, career = null, { clubRef = null, clubName = '', league = '', action = 'accept_validated' } = {}, { dataDir = null, db = null } = {}) {
+function applyOfferDecision(state, snapshot, career = null, { clubRef = null, clubName = '', league = '', action = 'accept_validated', saveResult = null, preValidation = null } = {}, { dataDir = null, db = null } = {}) {
   if (action !== 'accept_validated' && action !== 'force_vetoed') {
     throw new Error('Acción de oferta no válida.');
   }
@@ -1404,17 +1404,28 @@ function applyOfferDecision(state, snapshot, career = null, { clubRef = null, cl
       ok: true,
       alreadyClaimed: true,
       decisionId,
+      xpDelta: 0,
+      reputationDelta: 0,
+      saveMode: saveResult?.mode || null,
+      shirt: saveResult?.shirt ?? null,
       view: getMercadoAgentesView(state, snapshot, career, { dataDir, db }),
     };
   }
 
-  let validation = null;
-  if (career?.teams || (ma.shortlist || []).some((c) => Number(c.clubRef) === Number(clubRef))) {
+  let validation = preValidation || null;
+  if (!validation && (career?.teams || (ma.shortlist || []).some((c) => Number(c.clubRef) === Number(clubRef)))) {
     try {
       validation = validateFl27Offer(state, snapshot, career, { clubRef, clubQuery: clubName }, { dataDir, db });
     } catch { /* usar datos pasados */ }
   }
   const resolvedName = validation?.clubName || clubName || `Club ${clubRef}`;
+  const saveSuffix = saveResult?.mode === 'offer_redirect'
+    ? ' · Oferta oficial enviada a FL27'
+    : saveResult?.mode === 'direct_transfer'
+      ? ` · Traspaso directo aplicado en FL27 (#${saveResult.shirt ?? '?'})`
+      : saveResult?.mode === 'already_offered'
+        ? ' · Oferta ya abierta en FL27'
+        : '';
   const resolvedLeague = validation?.league || league || '';
   const xp = ensureXpState(state);
   ma.claimedIds.push(decisionId);
@@ -1448,11 +1459,13 @@ function applyOfferDecision(state, snapshot, career = null, { clubRef = null, cl
       notaEquipo: validation?.notaEquipo ?? null,
       rolePrediction: validation?.rolePrediction || null,
       title: `Fichaje validado: ${resolvedName}`,
-      detail: goodMinutosFit
+      detail: (goodMinutosFit
         ? `Bono Arquitecto de Minutos (+${xpBonus} XP, +${repGain} reputación)`
-        : `Operación respaldada por tu agente (+${xpBonus} XP, +${repGain} reputación)`,
+        : `Operación respaldada por tu agente (+${xpBonus} XP, +${repGain} reputación)`) + saveSuffix,
       xpDelta: xpBonus,
       reputationDelta: repGain,
+      saveMode: saveResult?.mode || null,
+      shirt: saveResult?.shirt ?? null,
     });
 
     return {
@@ -1461,6 +1474,8 @@ function applyOfferDecision(state, snapshot, career = null, { clubRef = null, cl
       decisionId,
       xpDelta: xpBonus,
       reputationDelta: repGain,
+      saveMode: saveResult?.mode || null,
+      shirt: saveResult?.shirt ?? null,
       view: getMercadoAgentesView(state, snapshot, career, { dataDir, db }),
     };
   }
@@ -1498,11 +1513,13 @@ function applyOfferDecision(state, snapshot, career = null, { clubRef = null, cl
     notaEquipo: validation?.notaEquipo ?? null,
     rolePrediction: validation?.rolePrediction || null,
     title: `Advertencia de agente: ${resolvedName} (oferta vetada)`,
-    detail: mode === 'xp'
+    detail: (mode === 'xp'
       ? `Operación forzada contra criterio del agente (${xpDelta} XP)`
-      : `Operación forzada contra criterio del agente (${repDelta} reputación)`,
+      : `Operación forzada contra criterio del agente (${repDelta} reputación)`) + saveSuffix,
     xpDelta,
     reputationDelta: repDelta,
+    saveMode: saveResult?.mode || null,
+    shirt: saveResult?.shirt ?? null,
   });
 
   return {
@@ -1511,6 +1528,8 @@ function applyOfferDecision(state, snapshot, career = null, { clubRef = null, cl
     decisionId,
     xpDelta,
     reputationDelta: repDelta,
+    saveMode: saveResult?.mode || null,
+    shirt: saveResult?.shirt ?? null,
     view: getMercadoAgentesView(state, snapshot, career, { dataDir, db }),
   };
 }

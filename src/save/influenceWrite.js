@@ -208,6 +208,10 @@ function transferInData(source, { playerId, fromRef, toRef, news }) {
   const type = news?.clubRef === toRef ? ARRIVAL : news?.clubRef === fromRef ? DEPARTURE : null;
   const message = type !== null && addMessage(d, { type, date: news.date, clubRef: news.clubRef, slot: player.slot, playerId }) ? type : null;
   if (message !== null) changes.push('message');
+  const { syncWesysPlayerClub } = require('./abilityWrite');
+  if (syncWesysPlayerClub(d, playerId, { fromRef, toRef, gameDate: news?.date || null })) {
+    changes.push('tabla WESYS del jugador');
+  }
   return { data: d, shirt, message, changes };
 }
 
