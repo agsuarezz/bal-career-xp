@@ -2,10 +2,10 @@
 // Transforme la carrière lue dans la sauvegarde en un instantané compact (stocké et affiché),
 // puis calcule ce qui a changé depuis la synchro précédente.
 
-const { competitionMatches, leagueTable, scorers, prettyName } = require('../save/blReader');
+const { competitionMatches, leagueTable, scorers, prettyName, matchWinnerSide, formatMatchResult } = require('../save/blReader');
 const { abilityLabel, isGoalkeeper, POSITIONS } = require('../save/playerProfile');
 const { skillName } = require('../save/training');
-const { matchesOf, compAccount, realTeam } = require('./competitions');
+const { matchesOf, compAccount, compName, realTeam } = require('./competitions');
 const COMP_DATA = require('../data/competitionAccounts.json');
 
 // Identifiants des grands championnats (les noms varient selon le patch et la langue du jeu) :
@@ -87,6 +87,7 @@ function compactMatch(m, ctx = {}) {
   if (clubRef !== undefined) out.venue = m.home.ref === clubRef ? 'domicile' : 'extérieur';
   if (m.played) {
     out.score = m.score;
+    if (Array.isArray(m.penalties) && m.penalties.length === 2) out.penalties = m.penalties;
     out.events = { home: events(m.homeLineup, nameOf), away: events(m.awayLineup, nameOf) };
     out.motm = manOfTheMatch(m, nameOf);
     if (playerId !== undefined) out.me = myLine(m, playerId);
@@ -128,6 +129,119 @@ function seasonLabel(matches) {
   return y1 === y2 ? String(y1) : `${y1}-${y2}`;
 }
 
+function seasonOfDate(isoDate, referenceSeason = null) {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}/.test(String(isoDate))) return referenceSeason || null;
+  const y = Number(String(isoDate).slice(0, 4));
+  const m = Number(String(isoDate).slice(5, 7));
+  if (referenceSeason && /^\d{4}$/.test(String(referenceSeason))) return String(y);
+  return m >= 7 ? `${y}-${y + 1}` : `${y - 1}-${y}`;
+}
+
+function normalizeNtCompName(competitionId, rawName) {
+  const id = Number(competitionId);
+  const base = Number.isFinite(id) ? (id & 0x3FF) : -1;
+  const raw = String(rawName || '').trim();
+  if (base === 43 || base === 104 || /copa\s*am[eé]rica/i.test(raw)) return 'Copa América';
+  if (base === 34 || base === 35 || /world\s*cup|coupe\s*du\s*monde|copa\s*mundial/i.test(raw)) return 'FIFA World Cup';
+  if (base === 41 || base === 42 || /\buefa\s*euro\b|\beurocopa\b/i.test(raw)) return 'UEFA EURO';
+  if (base === 44 || base === 45 || /asian\s*cup|copa\s*asi[aá]tica/i.test(raw)) return 'AFC Asian Cup';
+  if (base === 46 || /africa\s*cup|coupe\s*d['’]afrique|copa\s*africana|\bafcon\b/i.test(raw)) return 'Africa Cup of Nations';
+  if (base === 56 || /amistoso|amical|friendly/i.test(raw)) return 'Match amical international';
+  if (base === 36 || /eliminatoria.*europa|european\s*qualif|qualif.*europ/i.test(raw)) return 'Qualifications européennes';
+  if (base === 37 || /clasif.*am[eé]rica\s*norte|north.*central.*qualif|qualif.*am[eé]rique\s*du\s*nord/i.test(raw)) return 'Qualif. Amérique du Nord et centrale';
+  if (base === 38 || /eliminatoria.*am[eé]rica\s*del\s*sur|south.*american.*qualif|qualif.*am[eé]rique\s*du\s*sud/i.test(raw)) return "Qualifications d'Amérique du Sud";
+  if (base === 39 || /clasif.*asia|asian.*qualif|qualif.*asie/i.test(raw)) return "Qualifications d'Asie et d'Océanie";
+  if (base === 40 || /clasif.*[aá]frica|african.*qualif|qualif.*afrique/i.test(raw)) return "Qualifications d'Afrique";
+  return compName(competitionId, raw) || raw || 'Sélection';
+}
+
+function ntCompKind(competitionId, normName) {
+  const id = Number(competitionId);
+  const base = Number.isFinite(id) ? (id & 0x3FF) : -1;
+  const n = String(normName || '');
+  if (base === 56 || n === 'Match amical international' || /amistoso|amical|friendly/i.test(n)) return 'friendly';
+  if ((base >= 36 && base <= 40) || /qualif|eliminatoria|clasif/i.test(n)) return 'qualifier';
+  return 'tournament';
+}
+
+function isFriendlyClubComp(compId, name) {
+  const base = Number(compId) & 0x3FF;
+  return [56, 57, 58, 105, 106, 107, 108].includes(base)
+    || /friendly|amistoso|amical|training|entrenamiento|homenaje|pre-season/i.test(String(name || ''));
+}
+
+function isNonTrophyClubComp(compId, name) {
+  if (isFriendlyClubComp(compId, name)) return true;
+  const id = Number(compId);
+  const base = id & 0x3FF;
+  // Rondas previas de copas continentales (e.g. 1026/2050 UCL previas, 1032 Libertadores previas) y playoffs de ascenso/europeos.
+  if (id >= 1024 && [2, 8, 14].includes(base)) return true;
+  if ([83, 84, 85, 151].includes(base)) return true;
+  return /promotion\s*play-?off|european\s*play-?offs?/i.test(String(name || ''));
+}
+
+function findFinalMatch(all) {
+  if (!Array.isArray(all) || !all.length) return null;
+  if (all.length === 1) return all[0];
+  const r53 = all.filter((m) => m.round === 53);
+  if (r53.length === 1) return r53[0];
+  const maxDate = all.map((m) => m.date).filter(Boolean).sort().at(-1);
+  if (!maxDate) return null;
+  const onMax = all.filter((m) => m.date === maxDate);
+  if (onMax.length === 1) return onMax[0];
+  const noThird = onMax.filter((m) => m.round !== 54);
+  if (noThird.length === 1) return noThird[0];
+  return null;
+}
+
+/**
+ * Resuelve el resultado de una final (partido único o ida/vuelta en r53),
+ * teniendo en cuenta prórroga y tanda de penaltis.
+ */
+function resolveCupFinalOutcome(all, teamRef) {
+  if (!Array.isArray(all) || !all.length) return { played: false, won: false, lost: false, finalLabel: null, endDate: null };
+  const r53 = all.filter((m) => m.round === 53);
+  if (r53.length === 2 && all.length > 2) {
+    const [leg1, leg2] = [...r53].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.hour ?? 0) - (b.hour ?? 0)));
+    const samePair = leg1 && leg2
+      && ((leg1.home.ref === leg2.home.ref && leg1.away.ref === leg2.away.ref)
+        || (leg1.home.ref === leg2.away.ref && leg1.away.ref === leg2.home.ref));
+    if (samePair) {
+      if (!leg1.played || !leg2.played) return { played: false, won: false, lost: false, finalLabel: null, endDate: leg2.date || null };
+      const onLeg2 = leg2.home.ref === teamRef ? 0 : leg2.away.ref === teamRef ? 1 : -1;
+      if (onLeg2 < 0 || !Array.isArray(leg1.score) || !Array.isArray(leg2.score)) {
+        return { played: true, won: false, lost: false, finalLabel: formatMatchResult(leg2), endDate: leg2.date || null };
+      }
+      let winSide = -1;
+      if (Array.isArray(leg2.penalties) && leg2.penalties.length === 2 && leg2.penalties[0] !== leg2.penalties[1]) {
+        winSide = leg2.penalties[0] > leg2.penalties[1] ? 0 : 1;
+      } else {
+        const l1Side = leg1.home.ref === teamRef ? 0 : 1;
+        const myAgg = leg1.score[l1Side] + leg2.score[onLeg2];
+        const oppAgg = leg1.score[1 - l1Side] + leg2.score[1 - onLeg2];
+        if (myAgg !== oppAgg) winSide = myAgg > oppAgg ? onLeg2 : 1 - onLeg2;
+        else winSide = matchWinnerSide(leg2);
+      }
+      const label = `${formatMatchResult(leg1)} / ${formatMatchResult(leg2)}`;
+      return { played: true, won: winSide === onLeg2, lost: winSide >= 0 && winSide !== onLeg2, finalLabel: label, endDate: leg2.date || null };
+    }
+  }
+  const final = findFinalMatch(all);
+  if (!final || !final.played || (final.round !== 53 && !all.every((m) => m.played))) {
+    return { played: false, won: false, lost: false, finalLabel: null, endDate: final?.date || null };
+  }
+  const side = final.home.ref === teamRef ? 0 : final.away.ref === teamRef ? 1 : -1;
+  if (side < 0) return { played: true, won: false, lost: false, finalLabel: formatMatchResult(final), endDate: final.date || null };
+  const winSide = matchWinnerSide(final);
+  return {
+    played: true,
+    won: winSide === side,
+    lost: winSide >= 0 && winSide !== side,
+    finalLabel: formatMatchResult(final),
+    endDate: final.date || null,
+  };
+}
+
 // ---------- La Transversale : les compétitions du club d'abord, puis les grandes compétitions (le « hub ») ----------
 // Grandes compétitions suivies même sans le club : celles de competitionAccounts.big, les grands championnats
 // (BIG_LEAGUES) et les grandes coupes nationales.
@@ -138,7 +252,7 @@ const HUB_BIG = [...HUB_ORDER, ...COMP_DATA.big.filter((k) => !HUB_ORDER.include
 const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const liteMatch = (m) => ({
   date: m.date, hour: Number.isInteger(m.hour) && m.hour >= 0 && m.hour <= 23 ? m.hour : null,
-  home: m.home.name, away: m.away.name, homeRef: m.home.ref, awayRef: m.away.ref, played: m.played, ...(m.played ? { score: m.score } : {}),
+  home: m.home.name, away: m.away.name, homeRef: m.home.ref, awayRef: m.away.ref, played: m.played, ...(m.played ? { score: m.score, ...(Array.isArray(m.penalties) ? { penalties: m.penalties } : {}) } : {}),
 });
 const byKickoff = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.hour ?? 0) - (b.hour ?? 0));
 
@@ -240,11 +354,11 @@ function buildSnapshot(career, namesOrDb = null) {
   const leagueId = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
   const leagueMatches = leagueId === undefined ? [] : competitionMatches(matches, leagueId);
   const table = leagueId !== undefined ? leagueTable(matches, leagueId) : [];
+  const mainSeason = seasonLabel(leagueMatches) || seasonOfDate(career.save.date || '');
 
   const fixtures = clubMatches.map((m) => compactMatch(m, ctx));
 
-  // Titres de la saison : championnat terminé en tête, ou finale de coupe gagnée
-  // (une finale est le dernier match de la compétition, seul ce jour-là).
+  // Titres de la saison : championnat terminé en tête, ou finale de coupe gagnée.
   const trophies = [];
   const leagueComplete = leagueMatches.length > 0 && leagueMatches.every((m) => m.played);
   if (leagueComplete && table.find((r) => r.ref === club.ref)?.pos === 1) {
@@ -252,13 +366,12 @@ function buildSnapshot(career, namesOrDb = null) {
   }
   for (const compId of new Set(clubMatches.map((m) => m.competitionId))) {
     if (compId === leagueId) continue;
+    const compTitle = career.competitions.get(compId) || 'Coupe';
+    if (isNonTrophyClubComp(compId, compTitle)) continue;
     const all = matches.filter((m) => m.competitionId === compId);
-    if (all.length < 3 || !all.every((m) => m.played)) continue;
-    const final = all[all.length - 1];
-    if (all.filter((m) => m.date === final.date).length > 1) continue;
-    const side = final.home.ref === club.ref ? 0 : final.away.ref === club.ref ? 1 : -1;
-    if (side < 0 || final.score[side] <= final.score[1 - side]) continue;
-    trophies.push({ competition: career.competitions.get(compId) || 'Coupe', kind: 'cup', final: `${final.home.name} ${final.score[0]}-${final.score[1]} ${final.away.name}` });
+    const res = resolveCupFinalOutcome(all, club.ref);
+    if (!res.played || !res.won) continue;
+    trophies.push({ competition: compTitle, kind: 'cup', final: res.finalLabel });
   }
 
   // Chronologie des buts du dernier match joué (le jeu ne la garde que pour ce match).
@@ -285,6 +398,11 @@ function buildSnapshot(career, namesOrDb = null) {
 
   // Statistiques de la saison, totales et par compétition.
   const blank = () => ({ apps: 0, starts: 0, minutes: 0, goals: 0, assists: 0, avgRating: null, ratingSum: 0 });
+  const finishStats = (s) => {
+    if (s.apps) s.avgRating = Math.round((s.ratingSum / s.apps) * 100) / 100;
+    delete s.ratingSum;
+    return s;
+  };
   const stats = { total: blank(), byCompetition: {} };
   for (const f of played) {
     if (!f.me) continue;
@@ -293,33 +411,121 @@ function buildSnapshot(career, namesOrDb = null) {
       s.ratingSum += f.me.rating;
     }
   }
-  for (const s of [stats.total, ...Object.values(stats.byCompetition)]) {
-    if (s.apps) s.avgRating = Math.round((s.ratingSum / s.apps) * 100) / 100;
-    delete s.ratingSum;
-  }
+  for (const s of [stats.total, ...Object.values(stats.byCompetition)]) finishStats(s);
 
-  // Sélection nationale : groupe convoqué (effectif de la sélection), matchs et statistiques de la saison.
+  // Sélection nationale : groupe convoqué (effectif de la sélection), matchs, stats par compétition, trophées et participations.
   let nationalTeam = null;
   const nt = career.nationalTeam;
   if (nt) {
     const today = career.save.date || played[played.length - 1]?.date || '';
-    const ntFixtures = matches.filter((m) => m.home.ref === nt.ref || m.away.ref === nt.ref).map((m) => compactMatch(m, { clubRef: nt.ref, playerId: player.id, nameOf }));
+    const ntFixtures = matches
+      .filter((m) => m.home.ref === nt.ref || m.away.ref === nt.ref)
+      .map((m) => {
+        const cm = compactMatch(m, { clubRef: nt.ref, playerId: player.id, nameOf });
+        cm.competition = normalizeNtCompName(m.competitionId, m.competition);
+        if (lastTimeline && cm.id === lastTimeline.matchId && !cm.goalTimeline) cm.goalTimeline = lastTimeline.goals;
+        return cm;
+      });
     const ntStats = blank();
+    const ntByCompetition = {};
     for (const f of ntFixtures) {
       if (!f.played || !f.me) continue;
-      ntStats.apps++; ntStats.starts += f.me.starter ? 1 : 0; ntStats.minutes += f.me.minutes; ntStats.goals += f.me.goals; ntStats.assists += f.me.assists; ntStats.ratingSum += f.me.rating;
+      for (const s of [ntStats, (ntByCompetition[f.competition] ||= blank())]) {
+        s.apps++; s.starts += f.me.starter ? 1 : 0; s.minutes += f.me.minutes; s.goals += f.me.goals; s.assists += f.me.assists; s.ratingSum += f.me.rating;
+      }
     }
-    if (ntStats.apps) ntStats.avgRating = Math.round((ntStats.ratingSum / ntStats.apps) * 100) / 100;
-    delete ntStats.ratingSum;
+    finishStats(ntStats);
+    for (const s of Object.values(ntByCompetition)) finishStats(s);
+
+    const inSquad = (nt.roster || []).includes(player.id);
+    const ntTrophies = [];
+    const ntParticipations = [];
+    const allByNtComp = new Map();
+    for (const m of matches) {
+      const norm = normalizeNtCompName(m.competitionId, m.competition);
+      const kind = ntCompKind(m.competitionId, norm);
+      if (kind === 'friendly') continue;
+      if (!allByNtComp.has(norm)) allByNtComp.set(norm, { kind, all: [], mine: [] });
+      const grp = allByNtComp.get(norm);
+      grp.all.push(m);
+      if (m.home.ref === nt.ref || m.away.ref === nt.ref) grp.mine.push(m);
+    }
+    for (const [normName, grp] of allByNtComp) {
+      if (!grp.mine.length) continue;
+      const mineFixtures = ntFixtures.filter((f) => f.competition === normName);
+      const pStats = blank();
+      for (const f of mineFixtures) {
+        if (!f.played || !f.me) continue;
+        pStats.apps++; pStats.starts += f.me.starter ? 1 : 0; pStats.minutes += f.me.minutes; pStats.goals += f.me.goals; pStats.assists += f.me.assists; pStats.ratingSum += f.me.rating;
+      }
+      finishStats(pStats);
+      const participated = pStats.apps > 0 || (inSquad && grp.mine.some((m) => m.date >= today || m.played));
+      if (!participated) continue;
+
+      const finalRes = grp.kind === 'tournament' ? resolveCupFinalOutcome(grp.all, nt.ref) : { played: false, won: false, lost: false, finalLabel: null, endDate: null };
+      const ntWon = finalRes.won;
+      const ntLostFinal = finalRes.lost;
+      const endDate = finalRes.endDate || grp.mine.map((m) => m.date).filter(Boolean).sort().at(-1) || today;
+      const tSeason = seasonOfDate(endDate, mainSeason);
+      const tYear = String(endDate || today).slice(0, 4);
+
+      if (ntWon) {
+        const finalScore = finalRes.finalLabel;
+        ntTrophies.push({ competition: normName, kind: 'international', isNational: true, team: nt.name, date: endDate, season: tSeason, final: finalScore });
+        trophies.push({ competition: normName, kind: 'international', isNational: true, team: nt.name, final: finalScore });
+      }
+
+      let stage = grp.kind === 'qualifier' ? 'qualifiers' : 'group_stage';
+      if (grp.kind === 'tournament') {
+        if (ntWon) stage = 'champion';
+        else if (ntLostFinal) stage = 'runner_up';
+        else {
+          const roundsMine = new Set(grp.mine.map((m) => m.round));
+          if (roundsMine.has(53)) stage = 'final';
+          else if (roundsMine.has(54)) {
+            const m3 = grp.mine.find((m) => m.round === 54);
+            const s3 = m3 ? (m3.home.ref === nt.ref ? 0 : 1) : -1;
+            const win3 = m3?.played ? matchWinnerSide(m3) : -1;
+            stage = win3 >= 0 && s3 >= 0
+              ? (win3 === s3 ? 'third_place' : 'fourth_place')
+              : 'third_place_match';
+          } else if (roundsMine.has(52)) stage = 'semi_finals';
+          else if (roundsMine.has(51)) stage = 'quarter_finals';
+          else if (roundsMine.has(46)) stage = grp.all.filter((m) => m.round === 46).length <= 4 ? 'quarter_finals' : 'round_of_16';
+          else if (roundsMine.has(50)) stage = 'round_of_16';
+        }
+      }
+      const inProgress = !ntWon && !ntLostFinal && grp.mine.some((m) => !m.played);
+      ntParticipations.push({
+        competition: normName,
+        kind: grp.kind,
+        team: nt.name,
+        year: tYear,
+        season: tSeason,
+        stage,
+        inProgress,
+        champion: ntWon,
+        apps: pStats.apps,
+        starts: pStats.starts,
+        minutes: pStats.minutes,
+        goals: pStats.goals,
+        assists: pStats.assists,
+        avgRating: pStats.avgRating,
+      });
+    }
+
     const ntPlayed = ntFixtures.filter((f) => f.played);
     nationalTeam = {
       ref: nt.ref,
       name: nt.name,
       coach: nt.coach || null,
-      inSquad: (nt.roster || []).includes(player.id),
+      inSquad,
       squad: (nt.roster || []).filter((id) => id !== player.id).map(nameOf).filter(Boolean),
       fixtures: ntFixtures,
       stats: ntStats,
+      byCompetition: ntByCompetition,
+      trophies: ntTrophies,
+      participations: ntParticipations,
       last: ntPlayed[ntPlayed.length - 1] || null,
       // Un match passé jamais joué (annulé par le calendrier du jeu) n'est pas « le prochain ».
       next: ntFixtures.find((f) => !f.played && f.date >= today) || null,
@@ -589,4 +795,4 @@ function diffSnapshots(prev, cur) {
 // (fréquent avec la sauvegarde automatique du jeu) ne déclenche pas d'appel à l'IA.
 const hasNews = (c) => Boolean(c.firstSync || c.transfer || c.newSeason || c.newResults.length > 0 || c.matchday || c.contractSigned || c.injury || c.newTeamRole || c.skillLearned || c.ntResults.length > 0 || c.callUp || c.ntMatchday || c.window?.event === 'close' || c.plannedMove || c.seasonComplete);
 
-module.exports = { buildSnapshot, diffSnapshots, hasNews, ratingFromRaw, ratingWord, sameMatch, nationalitiesFromTeams };
+module.exports = { buildSnapshot, diffSnapshots, hasNews, ratingFromRaw, ratingWord, sameMatch, nationalitiesFromTeams, normalizeNtCompName, ntCompKind, seasonOfDate, findFinalMatch, resolveCupFinalOutcome };

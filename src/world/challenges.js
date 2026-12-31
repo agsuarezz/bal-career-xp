@@ -3,9 +3,11 @@
 // Evalúa progreso a partir de snapshot y partidos jugados; registra recompensas/penalizaciones
 // de forma idempotente en state.xpProgress y encola efectos en lifeHub.pendingSaveEffects.
 
+const { matchWinnerSide } = require('../save/blReader');
 const { loadCompetitionConfig, getCompetitionZones, fixtureKey } = require('./keyFixtures');
 const { estimateOverall, collectPlayedMatches, ensureXpState } = require('./xpProgression');
 const { ensureLifeHub, queueSaveEffects } = require('./lifeHub');
+const { buildCareerRecordsCatalog } = require('./careerRecords');
 
 function hashStr(str) {
   let h = 2166136261;
@@ -33,11 +35,15 @@ function ensureChallengesState(state) {
   state.challenges ||= {
     monthly: {},
     annual: {},
+    records: {},
     history: [],
     lastEvalDate: null,
   };
   if (!state.challenges.monthly || typeof state.challenges.monthly !== 'object') state.challenges.monthly = {};
   if (!state.challenges.annual || typeof state.challenges.annual !== 'object') state.challenges.annual = {};
+  if (!state.challenges.records || typeof state.challenges.records !== 'object' || Array.isArray(state.challenges.records)) {
+    state.challenges.records = {};
+  }
   if (!Array.isArray(state.challenges.history)) state.challenges.history = [];
   return state.challenges;
 }
@@ -54,91 +60,180 @@ function playerMeta(snapshot) {
   return { pos, ovr, age, isGk, isDef, isMid, isFwd };
 }
 
-function isClubWin(fixture, clubName) {
-  if (!fixture?.played || !Array.isArray(fixture.score) || !clubName) return false;
-  const [hg, ag] = fixture.score;
-  if (fixture.home === clubName) return hg > ag;
-  if (fixture.away === clubName) return ag > hg;
-  return false;
+function teamNameForFixture(fixture, snapshot) {
+  if (fixture?.isNational) {
+    return fixture.team || snapshot?.nationalTeam?.name || '';
+  }
+  return fixture?.team || snapshot?.club?.name || '';
 }
 
-function clubPointsInFixture(fixture, clubName) {
-  if (!fixture?.played || !Array.isArray(fixture.score) || !clubName) return 0;
+function isTeamWin(fixture, teamName) {
+  if (!fixture?.played || !Array.isArray(fixture.score) || !teamName) return false;
+  const side = fixture.home === teamName ? 0 : fixture.away === teamName ? 1 : -1;
+  if (side < 0) return false;
+  return matchWinnerSide(fixture) === side;
+}
+
+function teamPointsInFixture(fixture, teamName) {
+  if (!fixture?.played || !Array.isArray(fixture.score) || !teamName) return 0;
   const [hg, ag] = fixture.score;
   if (hg === ag) return 1;
-  return isClubWin(fixture, clubName) ? 3 : 0;
+  return isTeamWin(fixture, teamName) ? 3 : 0;
 }
 
-function parseScore(score) {
-  if (Array.isArray(score) && score.length === 2) return score;
-  if (typeof score === 'string' && score.includes('-')) {
-    const parts = score.split('-').map(Number);
-    if (parts.length === 2 && parts.every(Number.isFinite)) return parts;
-  }
+function teamConcededGoals(fixture, teamName) {
+  if (!fixture?.played || !Array.isArray(fixture.score) || !teamName) return null;
+  const [hg, ag] = fixture.score;
+  if (!Number.isFinite(hg) || !Number.isFinite(ag)) return null;
+  if (fixture.home === teamName) return ag;
+  if (fixture.away === teamName) return hg;
   return null;
 }
 
-function archivedEntryToFixture(m, clubName = null) {
-  return {
-    date: m.date,
-    home: m.home,
-    away: m.away,
-    competition: m.competition,
-    played: true,
-    score: parseScore(m.score),
-    ...(clubName ? { _club: clubName } : {}),
-    me: {
-      minutes: m.minutes,
-      starter: m.starter,
-      rating: m.rating,
-      goals: m.goals,
-      assists: m.assists,
-    },
-  };
+function seasonDateSpan(season, snapshot) {
+  const s = String(season || '');
+  let start = null;
+  let end = null;
+  const mDual = /^(\d{4})-(\d{4})$/.exec(s);
+  const mSingle = /^(\d{4})$/.exec(s);
+  if (mDual) {
+    start = `${mDual[1]}-07-01`;
+    end = `${mDual[2]}-06-30`;
+  } else if (mSingle) {
+    start = `${mSingle[1]}-01-01`;
+    end = `${mSingle[1]}-12-31`;
+  }
+  const clubDates = (snapshot?.fixtures || []).map((f) => f?.date).filter(Boolean).sort();
+  if (clubDates.length) {
+    if (!start || clubDates[0] < start) start = clubDates[0];
+    if (!end || clubDates[clubDates.length - 1] > end) end = clubDates[clubDates.length - 1];
+  }
+  return { start, end };
 }
 
-function collectClubFixturesForMonth(state, snapshot, month) {
-  const byKey = new Map();
-  for (const f of snapshot?.fixtures || []) {
-    if (!f?.date || !f.date.startsWith(month)) continue;
-    const key = fixtureKey(f);
-    byKey.set(key, f);
+function parseScoreField(rawScore, hg = null, ag = null) {
+  if (Array.isArray(rawScore) && rawScore.length === 2 && rawScore.every((n) => Number.isFinite(Number(n)))) {
+    return [Number(rawScore[0]), Number(rawScore[1])];
   }
-  // Complementa con el registro archivado por si un mes anterior ya salió del snapshot actual.
-  for (const m of collectPlayedMatches(state)) {
-    if (!m?.date || !m.date.startsWith(month)) continue;
-    if (!byKey.has(m.key)) {
-      byKey.set(m.key, archivedEntryToFixture(m));
-    }
+  if (typeof rawScore === 'string' && rawScore.includes('-')) {
+    const parts = rawScore.split('-').map(Number);
+    if (parts.length === 2 && parts.every(Number.isFinite)) return parts;
+  }
+  if (Number.isFinite(Number(hg)) && Number.isFinite(Number(ag))) return [Number(hg), Number(ag)];
+  return null;
+}
+
+function collectSeasonNtFixtures(state, snapshot, season) {
+  const { start, end } = seasonDateSpan(season, snapshot);
+  const inSpan = (d) => (!start || d >= start) && (!end || d <= end);
+  const ntName = snapshot?.nationalTeam?.name || state?.nationalSeasons?.[season]?.team || '';
+  const byKey = new Map();
+
+  for (const f of snapshot?.nationalTeam?.fixtures || []) {
+    if (!f?.date || !inSpan(f.date)) continue;
+    const key = fixtureKey(f);
+    if (!key) continue;
+    byKey.set(key, {
+      ...f,
+      isNational: true,
+      team: ntName,
+    });
+  }
+
+  const archived = state?.nationalSeasons?.[season];
+  for (const m of archived?.log || []) {
+    if (!m?.date || !inSpan(m.date)) continue;
+    const me = m.me || m;
+    const entry = {
+      date: m.date,
+      home: m.home,
+      away: m.away,
+      competition: m.comp || m.competition || ntName,
+      played: true,
+      score: parseScoreField(m.score, m.hg, m.ag),
+      isNational: true,
+      team: m.team || ntName,
+      me: {
+        minutes: Number(me.minutes) || 0,
+        starter: Boolean(me.starter),
+        rating: Number.isFinite(Number(me.rating)) ? Number(me.rating) : null,
+        goals: Number(me.goals) || 0,
+        assists: Number(me.assists) || 0,
+      },
+    };
+    const key = fixtureKey(entry);
+    if (key && !byKey.has(key)) byKey.set(key, entry);
+  }
+
+  return [...byKey.values()].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+}
+
+function collectSeasonFixtures(state, snapshot, season) {
+  const byKey = new Map();
+  const clubName = snapshot?.club?.name || '';
+  for (const f of snapshot?.fixtures || []) {
+    const key = fixtureKey(f);
+    if (!key) continue;
+    byKey.set(key, { ...f, isNational: Boolean(f?.isNational), team: f?.team || clubName });
+  }
+  for (const f of collectSeasonNtFixtures(state, snapshot, season)) {
+    const key = fixtureKey(f);
+    if (key && !byKey.has(key)) byKey.set(key, f);
   }
   return [...byKey.values()].sort((a, b) => String(a.date).localeCompare(String(b.date)));
 }
 
-/**
- * Collect all club fixtures across the given season, combining current snapshot
- * fixtures with archived club logs so mid-season transfers keep season totals.
- */
-function collectSeasonClubFixtures(state, snapshot, season) {
+function collectTeamFixturesForMonth(state, snapshot, month) {
   const byKey = new Map();
-  const targetSeason = season || snapshot?.season || '';
-  for (const [k, s] of Object.entries(state?.seasons || {})) {
-    if (targetSeason && !k.startsWith(`${targetSeason}|`) && s?.season !== targetSeason) continue;
-    for (const m of s?.log || []) {
-      if (!m?.date) continue;
-      const fx = archivedEntryToFixture(m, s.club || null);
-      byKey.set(fixtureKey(fx), fx);
+  const clubName = snapshot?.club?.name || '';
+  const ntName = snapshot?.nationalTeam?.name || '';
+  const inSquad = Boolean(snapshot?.nationalTeam?.inSquad);
+
+  for (const f of snapshot?.fixtures || []) {
+    if (!f?.date || !f.date.startsWith(month)) continue;
+    const key = fixtureKey(f);
+    if (key) byKey.set(key, { ...f, isNational: Boolean(f?.isNational), team: f?.team || clubName });
+  }
+
+  for (const f of snapshot?.nationalTeam?.fixtures || []) {
+    if (!f?.date || !f.date.startsWith(month)) continue;
+    // Solo incluimos partidos pendientes de selección si el jugador está convocado en el grupo actual.
+    if (!f.played && !inSquad) continue;
+    const key = fixtureKey(f);
+    if (key && !byKey.has(key)) {
+      byKey.set(key, { ...f, isNational: true, team: ntName });
     }
   }
-  for (const f of snapshot?.fixtures || []) {
-    if (!f?.date) continue;
-    byKey.set(fixtureKey(f), { ...f, _club: snapshot?.club?.name || null });
+
+  // Complementa con el registro archivado por si un mes anterior ya salió del snapshot actual.
+  for (const m of collectPlayedMatches(state)) {
+    if (!m?.date || !m.date.startsWith(month)) continue;
+    if (!byKey.has(m.key)) {
+      byKey.set(m.key, {
+        date: m.date,
+        home: m.home,
+        away: m.away,
+        competition: m.competition,
+        isNational: Boolean(m.isNational),
+        team: m.team || (m.isNational ? ntName : clubName),
+        played: true,
+        score: parseScoreField(m.score),
+        me: {
+          minutes: m.minutes,
+          starter: m.starter,
+          rating: m.rating,
+          goals: m.goals,
+          assists: m.assists,
+        },
+      });
+    }
   }
   return [...byKey.values()].sort((a, b) => String(a.date).localeCompare(String(b.date)));
 }
 
 function buildMonthlyChallenges(state, snapshot, month) {
   const today = snapshot?.gameDate || `${month}-01`;
-  const monthFixtures = collectClubFixturesForMonth(state, snapshot, month);
+  const monthFixtures = collectTeamFixturesForMonth(state, snapshot, month);
   const unplayed = monthFixtures.filter((f) => !f.played && f.date >= today);
   if (!monthFixtures.length || !unplayed.length) return [];
 
@@ -213,20 +308,17 @@ function buildMonthlyChallenges(state, snapshot, month) {
       headline: null,
     });
   } else {
-    const targetAvg = meta.ovr >= 82 ? 6.8 : 6.6;
-    const minApps = Math.max(1, Math.min(nMatches, Math.ceil(nMatches * 0.5)));
+    const targetMin = Math.max(90, Math.round(nMatches * (meta.ovr >= 78 ? 65 : 55)));
     list.push({
-      id: `m:${month}:avg_rating`,
+      id: `m:${month}:minutes`,
       scope: 'monthly',
       period: month,
-      kind: 'month_avg_rating',
-      title: 'Regularidad de nivel',
-      description: `Mantén una nota media ≥ ${targetAvg.toFixed(1)} en ${month} (mín. ${minApps} PJ).`,
-      target: targetAvg,
-      minApps,
+      kind: 'month_minutes',
+      title: 'Protagonismo en el campo',
+      description: `Acumula al menos ${targetMin} minutos jugados en ${month}.`,
+      target: targetMin,
       current: 0,
-      apps: 0,
-      unit: 'nota',
+      unit: 'min',
       comparator: '>=',
       xpReward: 140,
       affectionDelta: 2,
@@ -240,8 +332,8 @@ function buildMonthlyChallenges(state, snapshot, month) {
   const kfMap = state?.keyFixtures || {};
   const keyInMonth = unplayed.find((f) => (kfMap[fixtureKey(f)]?.multiplier ?? 1) > 1);
   if (keyInMonth) {
-    const myClub = snapshot?.club?.name || '';
-    const opp = keyInMonth.home === myClub ? keyInMonth.away : keyInMonth.home;
+    const myTeam = teamNameForFixture(keyInMonth, snapshot);
+    const opp = keyInMonth.home === myTeam ? keyInMonth.away : keyInMonth.home;
     const mKey = fixtureKey(keyInMonth);
     list.push({
       id: `m:${month}:key_match`,
@@ -249,7 +341,7 @@ function buildMonthlyChallenges(state, snapshot, month) {
       period: month,
       kind: 'month_key_match',
       matchKey: mKey,
-      title: 'Responder en la gran cita',
+      title: keyInMonth.isNational ? 'Responder con la selección' : 'Responder en la gran cita',
       description: `Puntúa (victoria o empate) en el partido clave ante ${opp} (${keyInMonth.date}).`,
       target: 1,
       current: 0,
@@ -263,13 +355,19 @@ function buildMonthlyChallenges(state, snapshot, month) {
     });
   } else if (nMatches >= 2) {
     const targetPts = Math.max(3, Math.min(nMatches * 3, Math.round(nMatches * 1.6)));
+    const allNt = monthFixtures.every((f) => f.isNational);
+    const hasNt = monthFixtures.some((f) => f.isNational);
     list.push({
       id: `m:${month}:club_pts`,
       scope: 'monthly',
       period: month,
       kind: 'month_club_pts',
-      title: 'Cosecha del mes',
-      description: `Consigue ${targetPts} puntos colectivos con el equipo en ${month}.`,
+      title: allNt ? 'Cosecha internacional del mes' : 'Cosecha del mes',
+      description: allNt
+        ? `Consigue ${targetPts} puntos colectivos con ${snapshot?.nationalTeam?.name || 'la selección'} en ${month}.`
+        : hasNt
+          ? `Consigue ${targetPts} puntos colectivos entre club y selección en ${month}.`
+          : `Consigue ${targetPts} puntos colectivos con el equipo en ${month}.`,
       target: targetPts,
       current: 0,
       unit: 'pts',
@@ -352,7 +450,7 @@ function buildAnnualChallenges(state, snapshot, season, config) {
     });
   }
 
-  // 2. Hito personal de temporada (G+A o partidos sólidos)
+  // 2. Hito personal de temporada (G+A o partidos sólidos / porterías a cero)
   const totalFixtures = Math.max(20, (snapshot?.fixtures || []).length || 38);
   if (meta.isGk || meta.isDef) {
     const target = Math.max(10, Math.round(totalFixtures * 0.45));
@@ -362,13 +460,31 @@ function buildAnnualChallenges(state, snapshot, season, config) {
       period: season,
       kind: 'season_rating_matches',
       title: 'Muralla de la temporada',
-      description: `Firma ${target} partidos con nota ≥ 6.5 durante la temporada ${season}.`,
+      description: `Firma ${target} partidos con nota ≥ 6.5 durante la temporada ${season} (club y selección).`,
       target,
       minRating: 6.5,
       current: 0,
       unit: 'partidos',
       comparator: '>=',
       xpReward: 320,
+      affectionDelta: 2,
+      status: 'active',
+      createdAt: today,
+      headline: null,
+    });
+    const csTarget = Math.max(6, Math.round(totalFixtures * 0.25));
+    list.push({
+      id: `y:${season}:clean_sheets`,
+      scope: 'annual',
+      period: season,
+      kind: 'season_clean_sheets',
+      title: 'Cerrojo defensivo',
+      description: `Deja la portería a cero en ${csTarget} partidos (≥ 60 min) en la temporada ${season}.`,
+      target: csTarget,
+      current: 0,
+      unit: 'imbatido',
+      comparator: '>=',
+      xpReward: 340,
       affectionDelta: 2,
       status: 'active',
       createdAt: today,
@@ -383,7 +499,7 @@ function buildAnnualChallenges(state, snapshot, season, config) {
       period: season,
       kind: 'season_ga',
       title: 'Temporada decisiva (G+A)',
-      description: `Alcanza ${target} goles + asistencias en la temporada ${season}.`,
+      description: `Alcanza ${target} goles + asistencias en la temporada ${season} (club y selección).`,
       target,
       current: 0,
       unit: 'G+A',
@@ -396,21 +512,18 @@ function buildAnnualChallenges(state, snapshot, season, config) {
     });
   }
 
-  // 3. Regularidad anual (nota media con mínimo de partidos)
-  const targetAvg = meta.ovr >= 82 ? 6.9 : meta.ovr >= 75 ? 6.7 : 6.5;
-  const minApps = 18;
+  // 3. Regularidad anual (minutos acumulados)
+  const targetMin = Math.max(900, Math.round(totalFixtures * 50));
   list.push({
-    id: `y:${season}:season_rating`,
+    id: `y:${season}:season_minutes`,
     scope: 'annual',
     period: season,
-    kind: 'season_avg_rating',
-    title: 'Temporada de élite',
-    description: `Mantén una nota media ≥ ${targetAvg.toFixed(1)} tras al menos ${minApps} partidos.`,
-    target: targetAvg,
-    minApps,
+    kind: 'season_minutes',
+    title: 'Pilar del vestuario',
+    description: `Acumula al menos ${targetMin} minutos jugados en la temporada ${season} (club y selección).`,
+    target: targetMin,
     current: 0,
-    apps: 0,
-    unit: 'nota',
+    unit: 'min',
     comparator: '>=',
     xpReward: 280,
     affectionDelta: 2,
@@ -427,7 +540,7 @@ function buildAnnualChallenges(state, snapshot, season, config) {
     period: season,
     kind: 'season_key_performances',
     title: 'Hombre de las grandes citas',
-    description: `Gana o aporta gol/asistencia en ${keyTarget} partidos clave de la temporada.`,
+    description: `Gana o aporta gol/asistencia en ${keyTarget} partidos clave de la temporada (club o selección).`,
     target: keyTarget,
     current: 0,
     unit: 'citas',
@@ -439,13 +552,66 @@ function buildAnnualChallenges(state, snapshot, season, config) {
     headline: null,
   });
 
+  // 5. Conquistar un trofeo oficial (club o selección)
+  list.push(buildTrophyChallenge(season, today));
+
+  // 6. Hito internacional con la selección (si hay convocatoria o partidos en la temporada)
+  const ntCh = buildNtCapsChallenge(state, snapshot, season, today);
+  if (ntCh) list.push(ntCh);
+
   return list;
 }
 
+function buildTrophyChallenge(season, today) {
+  return {
+    id: `y:${season}:trophy`,
+    scope: 'annual',
+    period: season,
+    kind: 'season_trophies',
+    title: 'Campeón de la temporada',
+    description: `Levanta al menos 1 título oficial con tu club o selección en ${season}.`,
+    target: 1,
+    current: 0,
+    unit: 'título',
+    comparator: '>=',
+    xpReward: 450,
+    affectionDelta: 3,
+    status: 'active',
+    createdAt: today,
+    headline: null,
+  };
+}
+
+function buildNtCapsChallenge(state, snapshot, season, today) {
+  const nt = snapshot?.nationalTeam;
+  if (!nt?.name) return null;
+  const seasonNt = collectSeasonNtFixtures(state, snapshot, season);
+  if (!nt.inSquad && seasonNt.length === 0) return null;
+  const playedNt = seasonNt.filter((f) => f.played && f.me && (f.me.minutes > 0 || f.me.starter)).length;
+  const upcomingNt = seasonNt.filter((f) => !f.played && (!today || f.date >= today)).length;
+  const target = Math.max(3, Math.min(8, playedNt + (nt.inSquad ? Math.max(1, upcomingNt) : 0)));
+  return {
+    id: `y:${season}:nt_caps`,
+    scope: 'annual',
+    period: season,
+    kind: 'season_nt_caps',
+    title: `Peso internacional (${nt.name})`,
+    description: `Disputa ${target} partidos oficiales o internacionales con ${nt.name} en ${season}.`,
+    target,
+    current: 0,
+    unit: 'partidos sel.',
+    comparator: '>=',
+    xpReward: 260,
+    affectionDelta: 2,
+    status: 'active',
+    createdAt: today,
+    headline: null,
+  };
+}
+
 function evaluateChallengeProgress(ch, state, snapshot) {
-  const myClub = snapshot?.club?.name || '';
   if (ch.scope === 'monthly') {
-    const mFixtures = collectClubFixturesForMonth(state, snapshot, ch.period);
+    const mFixtures = collectTeamFixturesForMonth(state, snapshot, ch.period);
     const playedMe = mFixtures.filter((f) => f.played && f.me && (f.me.minutes > 0 || f.me.starter || Number.isFinite(f.me.rating)));
 
     if (ch.kind === 'rating_matches') {
@@ -461,6 +627,11 @@ function evaluateChallengeProgress(ch, state, snapshot) {
     }
     if (ch.kind === 'month_starts') {
       ch.current = playedMe.filter((f) => f.me.starter).length;
+      ch.progressPct = Math.min(100, Math.round((ch.current / Math.max(1, ch.target)) * 100));
+      return { met: ch.current >= ch.target };
+    }
+    if (ch.kind === 'month_minutes') {
+      ch.current = playedMe.reduce((s, f) => s + (Number(f.me.minutes) || 0), 0);
       ch.progressPct = Math.min(100, Math.round((ch.current / Math.max(1, ch.target)) * 100));
       return { met: ch.current >= ch.target };
     }
@@ -481,7 +652,7 @@ function evaluateChallengeProgress(ch, state, snapshot) {
         ch.progressPct = 0;
         return { met: false, matchUnplayed: true };
       }
-      const pts = clubPointsInFixture(targetFix, myClub);
+      const pts = teamPointsInFixture(targetFix, teamNameForFixture(targetFix, snapshot));
       const playedIt = Boolean(targetFix.me && (targetFix.me.minutes > 0 || targetFix.me.starter));
       const ok = pts >= 1 && playedIt;
       ch.current = ok ? 1 : 0;
@@ -489,18 +660,29 @@ function evaluateChallengeProgress(ch, state, snapshot) {
       return { met: ok, settledEarly: !ok };
     }
     if (ch.kind === 'month_club_pts') {
-      ch.current = mFixtures.filter((f) => f.played).reduce((s, f) => s + clubPointsInFixture(f, myClub), 0);
+      ch.current = mFixtures
+        .filter((f) => f.played)
+        .reduce((s, f) => s + teamPointsInFixture(f, teamNameForFixture(f, snapshot)), 0);
       ch.progressPct = Math.min(100, Math.round((ch.current / Math.max(1, ch.target)) * 100));
       return { met: ch.current >= ch.target };
     }
   }
 
-  // Retos anuales (agrega todos los clubes jugados en la misma temporada para no perder progreso tras un traspaso)
-  const seasonFixtures = collectSeasonClubFixtures(state, snapshot, ch.period || snapshot?.season);
-  const playedWithMe = seasonFixtures.filter((f) => f.played && f.me);
+  // Retos anuales
+  const season = ch.period;
+  const clubFixtures = Array.isArray(snapshot?.fixtures) ? snapshot.fixtures : [];
+  const seasonNtFixtures = collectSeasonNtFixtures(state, snapshot, season);
+  const seasonFixtures = collectSeasonFixtures(state, snapshot, season);
   const statsTotal = snapshot?.stats?.total || {};
+  const playedNtMe = seasonNtFixtures.filter((f) => f.played && f.me && (f.me.minutes > 0 || f.me.starter || Number.isFinite(Number(f.me.rating))));
+  const ntFallback = (!snapshot?.nationalTeam?.fixtures?.length && state?.nationalSeasons?.[season]?.stats) ? state.nationalSeasons[season].stats : null;
+  const ntApps = playedNtMe.length || Number(ntFallback?.apps) || 0;
+  const ntGoals = playedNtMe.length ? playedNtMe.reduce((s, f) => s + (Number(f.me.goals) || 0), 0) : (Number(ntFallback?.goals) || 0);
+  const ntAssists = playedNtMe.length ? playedNtMe.reduce((s, f) => s + (Number(f.me.assists) || 0), 0) : (Number(ntFallback?.assists) || 0);
+  const ntMinutes = playedNtMe.length ? playedNtMe.reduce((s, f) => s + (Number(f.me.minutes) || 0), 0) : (Number(ntFallback?.minutes) || 0);
 
   if (ch.kind === 'season_league_pos') {
+    const myClub = snapshot?.club?.name || '';
     const table = Array.isArray(snapshot?.table) ? snapshot.table : [];
     const myClubRef = snapshot?.club?.ref;
     const myRow = table.find((r) => r.mine || (myClubRef != null && r.ref === myClubRef) || r.team === myClub);
@@ -522,12 +704,8 @@ function evaluateChallengeProgress(ch, state, snapshot) {
   }
 
   if (ch.kind === 'season_ga') {
-    const g = playedWithMe.length
-      ? playedWithMe.reduce((s, f) => s + (Number(f.me.goals) || 0), 0)
-      : (Number(statsTotal.goals) || 0);
-    const a = playedWithMe.length
-      ? playedWithMe.reduce((s, f) => s + (Number(f.me.assists) || 0), 0)
-      : (Number(statsTotal.assists) || 0);
+    const g = (Number(statsTotal.goals) || 0) + ntGoals;
+    const a = (Number(statsTotal.assists) || 0) + ntAssists;
     ch.current = g + a;
     ch.progressPct = Math.min(100, Math.round((ch.current / Math.max(1, ch.target)) * 100));
     return { met: ch.current >= ch.target };
@@ -535,18 +713,40 @@ function evaluateChallengeProgress(ch, state, snapshot) {
 
   if (ch.kind === 'season_rating_matches') {
     const minR = Number(ch.minRating) || 6.5;
-    ch.current = playedWithMe.filter((f) => Number(f.me.rating) >= minR).length;
+    ch.current = seasonFixtures.filter((f) => f.played && f.me && Number(f.me.rating) >= minR).length;
+    ch.progressPct = Math.min(100, Math.round((ch.current / Math.max(1, ch.target)) * 100));
+    return { met: ch.current >= ch.target };
+  }
+
+  if (ch.kind === 'season_clean_sheets') {
+    ch.current = seasonFixtures.filter((f) => {
+      if (!f.played || !f.me || (Number(f.me.minutes) || 0) < 60) return false;
+      return teamConcededGoals(f, teamNameForFixture(f, snapshot)) === 0;
+    }).length;
+    ch.progressPct = Math.min(100, Math.round((ch.current / Math.max(1, ch.target)) * 100));
+    return { met: ch.current >= ch.target };
+  }
+
+  if (ch.kind === 'season_minutes') {
+    const clubFixMins = clubFixtures.reduce((s, f) => s + (f?.played && f?.me ? (Number(f.me.minutes) || 0) : 0), 0);
+    ch.current = Math.max(Number(statsTotal.minutes) || 0, clubFixMins) + ntMinutes;
     ch.progressPct = Math.min(100, Math.round((ch.current / Math.max(1, ch.target)) * 100));
     return { met: ch.current >= ch.target };
   }
 
   if (ch.kind === 'season_avg_rating') {
-    const apps = playedWithMe.length || (Number(statsTotal.apps) || 0);
-    const avg = playedWithMe.length
-      ? Math.round((playedWithMe.reduce((s, f) => s + (Number(f.me.rating) || 0), 0) / playedWithMe.length) * 100) / 100
-      : (Number(statsTotal.avgRating) || 0);
-    ch.apps = apps;
-    ch.current = avg;
+    const clubApps = Number(statsTotal.apps) || 0;
+    const clubAvg = Number(statsTotal.avgRating) || 0;
+    const ntRated = playedNtMe.filter((f) => Number.isFinite(Number(f.me.rating)));
+    const ntSum = ntRated.length
+      ? ntRated.reduce((s, f) => s + Number(f.me.rating), 0)
+      : (ntFallback?.avgRating != null && ntApps > 0 ? Number(ntFallback.avgRating) * ntApps : 0);
+    const ntRatedCount = ntRated.length || (ntFallback?.avgRating != null ? ntApps : 0);
+    const totalRated = clubApps + ntRatedCount;
+    ch.apps = clubApps + ntApps;
+    ch.current = totalRated > 0
+      ? Math.round(((clubAvg * clubApps + ntSum) / totalRated) * 100) / 100
+      : 0;
     const appPct = Math.min(1, ch.apps / Math.max(1, ch.minApps || 18));
     const ratPct = Math.min(1, ch.current / Math.max(1, ch.target));
     ch.progressPct = Math.round(appPct * ratPct * 100);
@@ -556,13 +756,38 @@ function evaluateChallengeProgress(ch, state, snapshot) {
   if (ch.kind === 'season_key_performances') {
     const kfMap = state?.keyFixtures || {};
     let hits = 0;
-    for (const f of playedWithMe) {
+    for (const f of seasonFixtures) {
+      if (!f.played || !f.me) continue;
       const key = fixtureKey(f);
       if ((kfMap[key]?.multiplier ?? 1) <= 1) continue;
       const ga = (Number(f.me.goals) || 0) + (Number(f.me.assists) || 0);
-      if (isClubWin(f, f._club || myClub) || ga >= 1) hits++;
+      if (isTeamWin(f, teamNameForFixture(f, snapshot)) || ga >= 1) hits++;
     }
     ch.current = hits;
+    ch.progressPct = Math.min(100, Math.round((ch.current / Math.max(1, ch.target)) * 100));
+    return { met: ch.current >= ch.target };
+  }
+
+  if (ch.kind === 'season_trophies') {
+    const seenT = new Set();
+    const allTrophies = [
+      ...(Array.isArray(snapshot?.trophies) ? snapshot.trophies : []),
+      ...(Array.isArray(snapshot?.nationalTeam?.trophies) ? snapshot.nationalTeam.trophies : []),
+      ...Object.values(state?.seasons || {}).filter((x) => x?.season === season).flatMap((x) => x.trophies || []),
+      ...(Array.isArray(state?.nationalSeasons?.[season]?.trophies) ? state.nationalSeasons[season].trophies : []),
+    ];
+    for (const t of allTrophies) {
+      const comp = String(t?.competition || t?.name || '').trim();
+      if (!comp) continue;
+      seenT.add(`${comp.toLowerCase()}|${Boolean(t?.isNational)}`);
+    }
+    ch.current = seenT.size;
+    ch.progressPct = Math.min(100, Math.round((ch.current / Math.max(1, ch.target)) * 100));
+    return { met: ch.current >= ch.target };
+  }
+
+  if (ch.kind === 'season_nt_caps') {
+    ch.current = ntApps;
     ch.progressPct = Math.min(100, Math.round((ch.current / Math.max(1, ch.target)) * 100));
     return { met: ch.current >= ch.target };
   }
@@ -620,7 +845,7 @@ function computeMonthMeta(state, snapshot, month) {
   const today = snapshot?.gameDate || `${month}-01`;
   const { end } = monthBounds(month);
   const daysLeft = daysBetween(today, end);
-  const monthFixtures = collectClubFixturesForMonth(state, snapshot, month);
+  const monthFixtures = collectTeamFixturesForMonth(state, snapshot, month);
   const matchesLeft = monthFixtures.filter((f) => !f.played && f.date >= today).length;
   return {
     month,
@@ -713,9 +938,19 @@ function syncChallenges(state, snapshot, settings = {}, { dataDir = null } = {})
     if (generated.length) cs.monthly[currentMonth] = generated;
   }
 
-  // 4. Crear retos de la temporada actual si aún no existen
+  // 4. Crear retos de la temporada actual si aún no existen (o completar retos internacionales/título en temporadas ya iniciadas)
   if (!Array.isArray(cs.annual[currentSeason]) || cs.annual[currentSeason].length === 0) {
     cs.annual[currentSeason] = buildAnnualChallenges(state, snapshot, currentSeason, config);
+  } else {
+    const existingAnnual = cs.annual[currentSeason];
+    const hasId = (id) => existingAnnual.some((c) => c.id === id) || cs.history.some((h) => h.id === id);
+    if (!hasId(`y:${currentSeason}:trophy`)) {
+      existingAnnual.push(buildTrophyChallenge(currentSeason, today));
+    }
+    if (!hasId(`y:${currentSeason}:nt_caps`)) {
+      const ntCh = buildNtCapsChallenge(state, snapshot, currentSeason, today);
+      if (ntCh) existingAnnual.push(ntCh);
+    }
   }
 
   // 5. Evaluar retos activos del mes y temporada actuales
@@ -743,6 +978,32 @@ function syncChallenges(state, snapshot, settings = {}, { dataDir = null } = {})
     }
   }
 
+  // 6. Evaluar Récords de Carrera (nunca fallan por modo exigente; otorgan XP al completarse por primera vez)
+  const recordEval = buildCareerRecordsCatalog(state, snapshot, cs.records);
+  for (const r of recordEval.records) {
+    const prevSaved = cs.records[r.id];
+    if (r.status === 'completed' && prevSaved?.status !== 'completed') {
+      const chObj = {
+        ...r,
+        status: 'active',
+        headline: `¡Récord histórico desbloqueado (${r.title})! Sumas +${r.xpReward} XP.`,
+      };
+      transitionChallenge(state, snapshot, cs, chObj, 'completed', settings, today, newlyCompleted, newlyFailed);
+      r.resolvedAt = chObj.resolvedAt;
+      r.headline = chObj.headline;
+    }
+    if (r.status === 'completed' || prevSaved?.status === 'completed') {
+      cs.records[r.id] = {
+        ...r,
+        status: 'completed',
+        resolvedAt: r.resolvedAt || prevSaved?.resolvedAt || today,
+        headline: r.headline || prevSaved?.headline || `¡Récord histórico desbloqueado (${r.title})!`,
+      };
+    } else {
+      cs.records[r.id] = { ...r };
+    }
+  }
+
   cs.lastEvalDate = today;
 
   return {
@@ -750,6 +1011,8 @@ function syncChallenges(state, snapshot, settings = {}, { dataDir = null } = {})
     newlyFailed,
     activeMonthly: (cs.monthly[currentMonth] || []).map((c) => ({ ...c, daysLeft: monthMeta.daysLeft, matchesLeft: monthMeta.matchesLeft })),
     activeAnnual: [...(cs.annual[currentSeason] || [])],
+    records: recordEval.records,
+    recordMetrics: recordEval.metrics,
     history: [...cs.history],
     monthMeta,
   };
@@ -768,14 +1031,20 @@ function getChallengesView(state, snapshot, settings = {}, { dataDir = null } = 
     matchesLeft: monthMeta.matchesLeft,
   }));
   const activeAnnual = [...(cs.annual[currentSeason] || [])];
+  const recordEval = buildCareerRecordsCatalog(state, snapshot, cs.records);
+  const records = recordEval.records;
+  const recordMetrics = recordEval.metrics;
   const history = [...cs.history];
 
   const xp = ensureXpState(state);
   const totalBonusXp = Object.values(xp.challengeBonuses || {}).reduce((s, b) => s + (Number(b?.xp) || 0), 0);
+  const recordBonusXp = records.filter((r) => r.status === 'completed').reduce((s, r) => s + (Number(r.xpReward) || 0), 0);
 
   return {
     activeMonthly,
     activeAnnual,
+    records,
+    recordMetrics,
     history,
     monthMeta,
     strictMode: Boolean(settings?.strictChallengeMode),
@@ -783,6 +1052,9 @@ function getChallengesView(state, snapshot, settings = {}, { dataDir = null } = 
       completedCount: history.filter((h) => h.status === 'completed').length,
       failedCount: history.filter((h) => h.status === 'failed').length,
       totalBonusXp,
+      recordsCompleted: records.filter((r) => r.status === 'completed').length,
+      recordsTotal: records.length,
+      recordBonusXp,
     },
     config: loadCompetitionConfig(dataDir),
   };

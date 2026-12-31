@@ -4,18 +4,21 @@
 // le vote du joueur du mois, trois matchs de suite avec un but) ; l'édition l'écrit, dans la même requête (le blog le
 // présente, un supporter le chante sur Kop), puis il reste dans la mémoire du monde.
 
+const { matchWinnerSide, formatMatchResult } = require('../save/blReader');
+
 // Rend { why } quand un chant est dû à cette synchro, sinon null.
 function chantDue(state, s, changes, { won_vote = false, derby = null } = {}) {
   const ref = s?.club?.ref;
   if (ref == null || state.chants?.[ref]) return null;
   const club = s.club.name;
   const mine = (changes?.newResults || []).filter((r) => (r.home === club || r.away === club) && r.me);
-  const label = (r) => `${r.home} ${r.score[0]}-${r.score[1]} ${r.away}`;
+  const label = (r) => formatMatchResult(r);
   const hat = mine.find((r) => (r.me.goals || 0) >= 3);
   if (hat) return { why: `his hat-trick in ${label(hat)}` };
   if (derby?.status === 'just_played') {
     const r = mine.find((x) => x.date === derby.date && (x.me.goals || 0) > 0);
-    const won = r && (r.home === club ? r.score[0] > r.score[1] : r.score[1] > r.score[0]);
+    const side = r ? (r.home === club ? 0 : r.away === club ? 1 : -1) : -1;
+    const won = side >= 0 && matchWinnerSide(r) === side;
     if (won) return { why: `his goal in the derby win, ${label(r)} (${derby.name})` };
   }
   if (won_vote) return { why: "he has just been elected the fans' player of the month" };

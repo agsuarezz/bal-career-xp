@@ -166,6 +166,7 @@ function localizeLocalPaperName(rawName) {
 const SITES = [
   { id: 'skills', label: () => 'Habilidades y XP' },
   { id: 'challenges', label: () => 'Retos y Partidos Clave' },
+  { id: 'records', label: () => 'Récords' },
   { id: 'agentes', label: () => 'Mercado y Representantes' },
   { id: 'market', label: () => 'Mercado / Interés' },
   { id: 'pantheon', label: () => tr('Panthéon') },
@@ -1957,7 +1958,7 @@ function llEnter(page) {
 }
 
 // Le cadre de LifeLegend : le rail des sites et son encoche, l'onglet du site ouvert, les outils et le profil.
-const SITE_ICON = { skills: 'poll', challenges: 'flag', agentes: 'briefcase', market: 'swap', pantheon: 'trophy' };
+const SITE_ICON = { skills: 'poll', challenges: 'flag', records: 'sparkles', agentes: 'briefcase', market: 'swap', pantheon: 'trophy' };
 // La page défile dans la feuille du cadre, plus dans la fenêtre.
 const llView = () => document.getElementById('ll-view');
 const viewScrollTo = (top, smooth = false) => llView()?.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
@@ -2009,6 +2010,7 @@ function paintShell() {
   const items = [
     ['Habilidades y XP', 'skills'],
     ['Retos y Partidos Clave', 'challenges'],
+    ['Récords', 'records'],
     ['Mercado y Representantes', 'agentes'],
     ['Mercado / Interés', 'market'],
     [tr('Panthéon'), 'pantheon'],
@@ -2054,7 +2056,7 @@ function render() {
   const page = $('#page');
   page.className = `site site-${current}`;
   if (setupActive() && current !== 'settings') { renderSetup(page); paintShell(); return; }
-  const renderers = { skills: renderSkills, challenges: renderChallenges, agentes: renderMercadoAgentes, market: renderMarket, pantheon: renderPantheon, settings: renderSettings };
+  const renderers = { skills: renderSkills, challenges: renderChallenges, records: renderRecords, agentes: renderMercadoAgentes, market: renderMarket, pantheon: renderPantheon, settings: renderSettings };
   renderers[current](page);
   llEnter(page);
   paintShell();
@@ -2186,7 +2188,17 @@ const gzCompLogo = (name, cls = 'gz-comp-logo') => { const u = compEmblem(name);
 const gzDay = (iso) => fmtDate(iso, { day: 'numeric', month: 'short' });
 
 // Noms courts des compétitions, comme dans la presse sportive française.
-const GZ_SHORT = { 'UEFA Champions League': 'Ligue des champions', 'UEFA Europa League': 'Ligue Europa', 'Ligue 1 Uber Eats': 'Ligue 1', 'Ligue 2 BKT': 'Ligue 2', 'LaLiga Santander': 'LaLiga', 'LaLiga SmartBank': 'LaLiga 2', 'Serie A TIM': 'Serie A', 'Serie BKT': 'Serie B', 'Emirates FA Cup': 'FA Cup', 'CONMEBOL Libertadores': 'Libertadores', 'Conmebol Libertadores': 'Libertadores', 'Coupe du monde FIFA': 'Coupe du monde', 'EFL Championship': 'Championship', 'Liga NOS': 'Liga Portugal', 'UEFA EURO': 'Euro' };
+const GZ_SHORT = {
+  'UEFA Champions League': 'Ligue des champions', 'UEFA Europa League': 'Ligue Europa',
+  'Ligue 1 Uber Eats': 'Ligue 1', 'Ligue 2 BKT': 'Ligue 2',
+  'LaLiga Santander': 'LaLiga', 'LaLiga SmartBank': 'LaLiga 2',
+  'Serie A TIM': 'Serie A', 'Serie BKT': 'Serie B',
+  'Emirates FA Cup': 'FA Cup', 'CONMEBOL Libertadores': 'Libertadores', 'Conmebol Libertadores': 'Libertadores',
+  'Coupe du monde FIFA': 'Coupe du monde', 'FIFA World Cup': 'Coupe du monde',
+  'EFL Championship': 'Championship', 'Liga NOS': 'Liga Portugal',
+  'UEFA EURO': 'Euro', 'Copa America': 'Copa América', 'Copa América': 'Copa América',
+  'AFC Asian Cup': 'AFC Asian Cup', 'Africa Cup of Nations': 'Africa Cup of Nations',
+};
 const gzShort = (name) => { const v = GZ_SHORT[name]; return v ? (lang() === 'fr' ? v : window.LL_I18N?.[lang()]?.[v] ?? v) : String(name || ''); };
 const gzIsMine = (m, clubRef) => m.homeRef === clubRef || m.awayRef === clubRef;
 const gzKick = (m) => `${fmtDate(m.date, { weekday: 'short', day: 'numeric', month: 'short' })}${m.hour != null ? ` · ${hh(m.hour)}` : ''}`;
@@ -2426,11 +2438,18 @@ function gzSubjectOf(a, date) {
   if (kind === 'les récompenses' || a.focus === 'awards') {
     // Le lauréat que nomme le titre (le footballeur de l'année d'abord, puis les joueurs du mois) : son visage et
     // l'écusson de son club. Scores du monde pas encore chargés : rien n'est retenu (pending), la vignette se refait.
+    const POTY_AWARD_LABEL = {
+      world: 'Footballeur de l’année (Monde)',
+      europe: 'Meilleur joueur en Europe',
+      south_america: 'Meilleur joueur d’Amérique du Sud',
+      asia: 'Meilleur joueur d’Asie',
+    };
     const d = skData();
-    const poty = d?.poty?.[0]?.podium?.[0];
+    const potyEntry = (d?.poty || []).find((x) => x.podium?.[0]?.[3] === 1) || d?.poty?.[0];
+    const poty = potyEntry?.podium?.[0];
     const potm = (state.paperAwards?.potm || []).at(-1);
     const winners = [
-      poty?.[0] && [poty[0], d.teams?.[poty[1]]?.[0], tr('Footballeur de l’année')],
+      poty?.[0] && [poty[0], d.teams?.[poty[1]]?.[0], tr(POTY_AWARD_LABEL[potyEntry?.award] || 'Footballeur de l’année (Monde)')],
       potm?.overall?.player && [potm.overall.player, potm.overall.team, tr('Joueur du mois')],
       ...(potm?.leagues || []).map((p) => [p.player, p.team, tr('Joueur du mois')]),
     ].filter((w) => w && w[0]);
@@ -2708,16 +2727,26 @@ function gzAwardsBlocks(d) {
       <ul class="gz-potm-list">${(potm.leagues || []).map((p) => `<li${p.competition === s.league?.name ? ' class="mine"' : ''}>${gzCompLogo(p.competition, 'gz-potm-logo') || `<span class="gz-potm-logo gz-potm-logo--none">${hi('trophy')}</span>`}<span><small>${esc(gzShort(p.competition))}</small><strong>${esc(p.player)}</strong><em>${who(p)}</em></span>${ratingChip(p.avg)}</li>`).join('')}</ul></div></section>`
     : `<section class="gz-wrap gz-sec"><div class="gz-sec-head"><h2>${tr('Les joueurs du mois')}</h2></div><p class="gz-empty">${tr('Le joueur du mois sera annoncé au début du mois prochain.')}</p></section>`;
   if (d === undefined) return `${months}<section class="gz-wrap gz-sec"><p class="gz-empty">${tr('Chargement des scores…')}</p></section>`;
-  // Le footballeur de l'année, la récompense du jeu lue dans la sauvegarde : le dernier podium avec ses points, puis le
-  // palmarès des années précédentes. Son joueur, s'il y figure un jour, est mis en avant.
-  const potyList = (d?.poty || []).filter((y) => y.podium?.[0]?.[0]);
+  // Premios individuales leídos de la partida (0 = Mundial/Balón de Oro, 1 = Europa, 2 = Sudamérica, 3 = Asia).
+  const POTY_ORDER = ['world', 'europe', 'south_america', 'asia'];
+  const POTY_LABEL = {
+    world: 'Footballeur de l’année (Monde)',
+    europe: 'Meilleur joueur en Europe',
+    south_america: 'Meilleur joueur d’Amérique du Sud',
+    asia: 'Meilleur joueur d’Asie',
+  };
+  const potyList = (d?.poty || []).filter((y) => y.podium?.[0]?.[0]).map((y, idx) => ({
+    ...y,
+    awardKey: y.award || POTY_ORDER[Number.isInteger(y.slot) ? y.slot : idx] || 'world',
+  }));
   const club = (ref) => d?.teams?.[ref]?.[0] || '';
   const pts = (n) => esc(trn(n, '{n} point', '{n} points'));
-  const last = potyList[0];
-  const year = last ? `<section class="gz-wrap gz-sec"><div class="gz-sec-head"><div class="gz-sec-title"><h2>${tr('Footballeur de l’année')}</h2><span class="gz-mc-sub">${esc(String(last.year))}</span></div></div>
-    <div class="gz-potm-grid"><article class="gz-mc-card gz-potm-main"><span class="gz-kicker">${tr('Lauréat {year}', { year: last.year })}</span><span class="gz-potm-face">${potmFace(last.podium[0][0])}</span><h3>${esc(last.podium[0][0])}</h3><p>${esc(club(last.podium[0][1]))} · ${pts(last.podium[0][2])}</p></article>
-      <ul class="gz-potm-list">${last.podium.slice(1).filter(([n]) => n).map(([n, ref, p, me], i) => `<li${me ? ' class="mine"' : ''}><span class="gz-poty-rank">${i + 2}</span><span><small>${esc(club(ref))}</small><strong>${esc(n)}</strong></span><b class="gz-poty-pts">${pts(p)}</b></li>`).join('')}
-        ${potyList.slice(1).map((y) => `<li class="gz-poty-past${y.podium[0][3] ? ' mine' : ''}"><span class="gz-poty-rank gz-poty-year">${esc(String(y.year))}</span><span><small>${tr('Lauréat {year}', { year: y.year })}</small><strong>${esc(y.podium[0][0])}</strong><em>${esc(club(y.podium[0][1]))}</em></span><b class="gz-poty-pts">${pts(y.podium[0][2])}</b></li>`).join('')}</ul></div></section>` : '';
+  const mainPoty = potyList.find((y) => y.podium?.[0]?.[3] === 1) || potyList[0];
+  const otherPoty = potyList.filter((y) => y !== mainPoty);
+  const year = mainPoty ? `<section class="gz-wrap gz-sec"><div class="gz-sec-head"><div class="gz-sec-title"><h2>${tr(POTY_LABEL[mainPoty.awardKey] || 'Footballeur de l’année')}</h2><span class="gz-mc-sub">${esc(String(mainPoty.year))}</span></div></div>
+    <div class="gz-potm-grid"><article class="gz-mc-card gz-potm-main"><span class="gz-kicker">${tr('Lauréat {year}', { year: mainPoty.year })}</span><span class="gz-potm-face">${potmFace(mainPoty.podium[0][0])}</span><h3>${esc(mainPoty.podium[0][0])}</h3><p>${esc(club(mainPoty.podium[0][1]))} · ${pts(mainPoty.podium[0][2])}</p></article>
+      <ul class="gz-potm-list">${mainPoty.podium.slice(1).filter(([n]) => n).map(([n, ref, p, me], i) => `<li${me ? ' class="mine"' : ''}><span class="gz-poty-rank">${i + 2}</span><span><small>${esc(club(ref))}</small><strong>${esc(n)}</strong></span><b class="gz-poty-pts">${pts(p)}</b></li>`).join('')}
+        ${otherPoty.map((y) => `<li class="gz-poty-past${y.podium[0][3] ? ' mine' : ''}"><span class="gz-poty-rank gz-poty-year">${esc(String(y.year))}</span><span><small>${esc(tr(POTY_LABEL[y.awardKey] || 'Footballeur de l’année'))}</small><strong>${esc(y.podium[0][0])}</strong><em>${esc(club(y.podium[0][1]))}</em></span><b class="gz-poty-pts">${pts(y.podium[0][2])}</b></li>`).join('')}</ul></div></section>` : '';
   // Les équipes types de chaque grand championnat et du sien : de la dernière journée, du mois fini ou de la saison en
   // cours, au choix. Celles du mois et de la saison viennent des notes moyennes du jeu (calculées à la synchro).
   const pool = (d?.comps || []).map((c, ci) => [c, ci]).filter(([c]) => c.kind === 'league' && ((c.big && gzRubricRank(c.name) < 99) || c.name === s.league?.name))
@@ -7929,7 +7958,15 @@ function renderMail(page) {
 }
 
 // Logo d'une compétition d'après son nom (fiches lues dans le jeu).
-const compEmblem = (name) => emblemUrl(Object.values(state.clubPages || {}).find((p) => p.kind === 'competition' && p.name === name)?.emblem);
+const COMP_EMBLEM_ALIASES = { 'FIFA World Cup': 'Coupe du monde FIFA', 'Copa America': 'Copa América', 'Conmebol Libertadores': 'CONMEBOL Libertadores' };
+const compEmblem = (name) => {
+  const pages = Object.values(state.clubPages || {}).filter((p) => p.kind === 'competition');
+  const alias = COMP_EMBLEM_ALIASES[name];
+  const low = String(name || '').toLowerCase();
+  const page = pages.find((p) => p.name === name || (alias && p.name === alias))
+    || pages.find((p) => String(p.name || '').toLowerCase() === low);
+  return emblemUrl(page?.emblem);
+};
 const fmtRating = (r) => (Number.isFinite(r) ? r.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 2 }) : '—');
 
 const monthYear = (ym) => { if (!ym) return '—'; const [y, m] = ym.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString(locale(), { month: 'long', year: 'numeric' }); };
@@ -7940,6 +7977,7 @@ function careerCard(s) {
   const rec = s.player.careerRecords;
   const aliases = state.clubAliases || {};
   const seasons = Object.values(state.seasons || {}).sort((a, b) => String(a.season).localeCompare(String(b.season)));
+  const ntSeasons = Object.values(state.nationalSeasons || {}).sort((a, b) => String(a.season).localeCompare(String(b.season)));
   const debut = (kind) => h?.debuts?.find((d) => d.kind === kind);
   const debutLine = (d) => (d ? `${esc(monthYear(d.date))} · ${esc(d.team || tr('Inconnu'))} – ${esc(d.opponent || tr('Inconnu'))} (${esc(d.competition || '')})` : '—');
   const fullRecTable = rec && (rec.clubs?.length || rec.international) ? `<table class="data"><thead><tr>${['Équipe', 'MJ', 'B', 'PD', 'Note'].map((x) => `<th>${tr(x)}</th>`).join('')}</tr></thead><tbody>
@@ -7956,8 +7994,9 @@ function careerCard(s) {
       <div class="row"><span>${tr('Débuts en sélection')}</span><b>${debutLine(debut('national_team'))}</b></div>
     </div>` : ''}
     ${fullRecTable}
-    ${seasons.length ? `<table class="data"><thead><tr>${['Saison', 'Club', 'Clas.', 'MJ', 'B', 'PD', 'Note', 'Trophées'].map((x) => `<th>${tr(x)}</th>`).join('')}</tr></thead><tbody>
+    ${(seasons.length || ntSeasons.length) ? `<table class="data"><thead><tr>${['Saison', 'Équipe', 'Clas.', 'MJ', 'B', 'PD', 'Note', 'Trophées'].map((x) => `<th>${tr(x)}</th>`).join('')}</tr></thead><tbody>
       ${seasons.map((x) => `<tr><td>${esc(x.season)}${!x.complete && x.club === s.club.name ? ` <span class="pill">${tr('EN COURS')}</span>` : ''}</td><td>${esc(x.club)}</td><td class="num">${ordinal(x.position)}</td><td class="num">${x.stats.apps}</td><td class="num">${x.stats.goals}</td><td class="num">${x.stats.assists}</td><td class="num">${ratingChip(x.stats.avgRating)}</td><td>${x.trophies.map((t) => `🏆 ${esc(t.competition)}`).join('<br>') || '—'}</td></tr>`).join('')}
+      ${ntSeasons.map((ns) => `<tr><td>${esc(ns.season)}</td><td>${esc(ns.team || s.nationalTeam?.name || tr('Sélection nationale'))} <span class="pill">${esc(tr('Sélection'))}</span></td><td class="num">—</td><td class="num">${ns.stats?.apps || 0}</td><td class="num">${ns.stats?.goals || 0}</td><td class="num">${ns.stats?.assists || 0}</td><td class="num">${ratingChip(ns.stats?.avgRating)}</td><td>${(ns.trophies || []).map((t) => `🏆 ${esc(t.competition)}`).join('<br>') || '—'}</td></tr>`).join('')}
     </tbody></table>` : ''}
     ${rec?.clubs?.length ? '' : `<p class="fineprint">${tr('Les saisons sont archivées par LifeLegend à chaque synchro, à partir de ta première synchro (la sauvegarde ne garde que la saison en cours).')}</p>`}
   </section>`;
@@ -8116,8 +8155,10 @@ function xpProgressionCard(s) {
 
   const recentHtml = (xp.recentMatches || []).length
     ? `<ul class="xp-log">${xp.recentMatches.map((m) => {
-        const opp = m.home === s.club.name ? m.away : m.home;
+        const myTeam = m.isNational ? (m.team || s.nationalTeam?.name || '') : s.club.name;
+        const opp = m.home === myTeam ? m.away : m.home;
         const mult = Number(m.keyMultiplier) > 1 ? Number(m.keyMultiplier) : 1;
+        const ntBadge = m.isNational ? ` <span class="mk-chip gold">${esc(tr('Sélection'))}</span>` : '';
         const multBadge = mult > 1
           ? ` <span class="xp-key-badge" title="${esc((m.keyReasons || []).join(' · ') || 'Partido clave')}">×${mult}</span>`
           : '';
@@ -8128,7 +8169,7 @@ function xpProgressionCard(s) {
           Number.isFinite(m.rating) ? `Nota ${fmtNote(m.rating)}` : null,
           m.motm ? 'MVP' : null,
         ].filter(Boolean).join(' · ');
-        return `<li><span><b>${esc(opp || `${m.home} - ${m.away}`)}</b>${multBadge} <small>${esc(shortDate(m.date))} · ${esc(bits)}</small></span><em class="up">+${fmtNum(m.xp.total)} XP</em></li>`;
+        return `<li><span><b>${esc(opp || `${m.home} - ${m.away}`)}</b>${ntBadge}${multBadge} <small>${esc(shortDate(m.date))} · ${esc(bits)}</small></span><em class="up">+${fmtNum(m.xp.total)} XP</em></li>`;
       }).join('')}</ul>`
     : `<p class="sc-fine">Juega partidos y sincroniza para empezar a acumular experiencia.</p>`;
 
@@ -8166,12 +8207,10 @@ function xpProgressionCard(s) {
   const agBonus = Number(xp.agentBonusXp) || 0;
   const agPen = Number(xp.agentPenaltyXp) || 0;
   const agNet = Number(xp.agentNetXp) || (agBonus - agPen);
-  const modeAdj = Number(xp.modeAdjustment) || 0;
   const subParts = [];
   if (chBonus > 0) subParts.push(`+${fmtNum(chBonus)} retos`);
   if (chPen > 0) subParts.push(`−${fmtNum(chPen)} exigente`);
   if (agBonus > 0 || agPen > 0) subParts.push(`${agNet >= 0 ? '+' : '−'}${fmtNum(Math.abs(agNet))} agentes`);
-  if (modeAdj !== 0) subParts.push(`${modeAdj >= 0 ? '+' : '−'}${fmtNum(Math.abs(modeAdj))} cambio modo`);
 
   return scCard('Progresión XP · Mejorar atributos', `
     ${modeBarHtml}
@@ -8186,7 +8225,7 @@ function xpProgressionCard(s) {
     <div class="xp-grid">${famBlocks}</div>
     <details class="xp-details">
       <summary>Cómo se gana XP, escalado por media y últimos partidos</summary>
-      <p class="sc-fine"><strong>Modo activo (${esc(activeMode.label)}):</strong> Ganancia <b>${fmtMult(activeMode.gainMult)}×</b> · Coste de atributos y habilidades <b>${fmtMult(activeMode.costMult)}×</b>. Al cambiar de modo se conserva lo ya ganado y gastado; tu XP disponible actual se ajusta proporcionalmente respecto a Normal (1,00×) y los nuevos partidos usan el modo activo.</p>
+      <p class="sc-fine"><strong>Modo activo (${esc(activeMode.label)}):</strong> Ganancia <b>${fmtMult(activeMode.gainMult)}×</b> · Coste de atributos y habilidades <b>${fmtMult(activeMode.costMult)}×</b>. Al cambiar de modo se recalculan la XP ganada, la XP gastada equivalente, los costes pendientes y el saldo compartido.</p>
       <p class="sc-fine"><strong>Ganancia base por partido:</strong> Titular +25 XP · Suplente +15 XP · Gol +50 XP (+40 hat-trick) · Asistencia +35 XP · Nota ≥ 6,0: +(nota − 5,5) × 30 XP · MVP +40 XP. Los partidos clave multiplican esta ganancia por ×2 (con nota ≥ 6,0).</p>
       ${chBonus > 0 || chPen > 0 ? `<p class="sc-fine"><strong>Retos:</strong> ${chBonus > 0 ? `+${fmtNum(chBonus)} XP por retos cumplidos` : ''}${chBonus > 0 && chPen > 0 ? ' · ' : ''}${chPen > 0 ? `−${fmtNum(chPen)} XP por modo exigente` : ''}.</p>` : ''}
       ${agBonus > 0 || agPen > 0 ? `<p class="sc-fine"><strong>Mercado y Representantes:</strong> ${agBonus > 0 ? `+${fmtNum(agBonus)} XP por operaciones validadas` : ''}${agBonus > 0 && agPen > 0 ? ' · ' : ''}${agPen > 0 ? `−${fmtNum(agPen)} XP por rupturas/vetos` : ''} (neto ${agNet >= 0 ? '+' : '−'}${fmtNum(Math.abs(agNet))} XP).</p>` : ''}
@@ -8444,10 +8483,11 @@ function nationalCard(s) {
 // son championnat (récompenses calculées sur les notes du jeu, src/world/awards.js).
 function retroHtml(r) {
   const archived = Object.values(state.seasons || {}).find((x) => x.season === r.season && x.club === r.club);
+  const ntArchived = state.nationalSeasons?.[r.season];
   const months = new Map();
-  for (const f of archived?.log || []) {
+  for (const f of [...(archived?.log || []), ...(ntArchived?.log || [])]) {
     const m = months.get(f.date.slice(0, 7)) || { apps: 0, goals: 0, assists: 0, sum: 0 };
-    m.apps++; m.goals += f.goals || 0; m.assists += f.assists || 0; m.sum += f.rating || 0;
+    m.apps++; m.goals += f.goals ?? f.me?.goals ?? 0; m.assists += f.assists ?? f.me?.assists ?? 0; m.sum += f.rating ?? f.me?.rating ?? 0;
     months.set(f.date.slice(0, 7), m);
   }
   const monthRows = [...months.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, m]) => `<tr><td>${esc(monthYear(k))}</td><td class="num">${m.apps}</td><td class="num">${m.goals}</td><td class="num">${m.assists}</td><td class="num">${ratingChip(m.apps ? m.sum / m.apps : null)}</td></tr>`).join('');
@@ -8671,7 +8711,7 @@ function skIndex(d) {
 }
 
 const SK_SECTIONS = [['scores', 'Scores'], ['joueur', 'Joueur'], ['comps', 'Compétitions'], ['teams', 'Équipes']];
-const SK_INITIALS = { 'UEFA Champions League': 'C1', 'UEFA Europa League': 'C3', 'Coupe de France': 'CF', 'UEFA EURO': 'EU' };
+const SK_INITIALS = { 'UEFA Champions League': 'C1', 'UEFA Europa League': 'C3', 'Coupe de France': 'CF', 'UEFA EURO': 'EU', 'FIFA World Cup': 'WC', 'Copa América': 'CA', 'AFC Asian Cup': 'AC', 'Africa Cup of Nations': 'AF', 'Match amical international': 'AM' };
 const skName = (d, ref) => d?.teams?.[ref]?.[0] || state?.clubAliases?.[String(ref)] || '—';
 const skPlayed = (d, i) => d.matches[i][6] !== undefined;
 const skAdd = (iso, n) => { const x = new Date(`${iso}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
@@ -9382,7 +9422,12 @@ function scPlayer(d) {
     const days = next ? sfDays(s.gameDate, next.date) : 0;
     const nextCard = next ? scCard(tr('Prochain match'), `<div class="sc-pick-top"><span>${scCrest(next.home, 32)}<b>${esc(next.home)}</b></span><div><strong>${next.hour != null ? hh(next.hour) : 'vs'}</strong></div><span class="away"><b>${esc(next.away)}</b>${scCrest(next.away, 32)}</span></div>
       <p class="sc-fine sc-center">${esc(gzShort(next.competition))} · ${esc(fmtDate(next.date, { weekday: 'long', day: 'numeric', month: 'long' }))}${next.stadium ? ` · ${esc(next.stadium)}` : ''}</p>${nextI !== undefined ? scMore(tr('Voir le match'), 'open', nextI) : ''}`, { cls: 'c4', end: `<small>${days <= 0 ? tr('Aujourd’hui') : days === 1 ? tr('Demain') : tr('Dans {n} jours', { n: days })}</small>` }) : '';
-    const byComp = scCard(tr('Par compétition'), `<div class="sc-pad"><table class="data"><thead><tr><th></th>${['MJ', 'Tit.', 'Min', 'B', 'PD', 'Note'].map((x) => `<th class="num">${tr(x)}</th>`).join('')}</tr></thead><tbody>${Object.entries(s.stats.byCompetition).map(([c, x]) => statRow(gzShort(c), x)).join('')}${statRow(tr('Total'), s.stats.total)}</tbody></table></div>`, { cls: next ? 'c8' : 'c12' });
+    const ntSeasonStats = state.nationalSeasons?.[s.season]?.byCompetition || s.nationalTeam?.byCompetition || {};
+    const ntSeasonTotal = state.nationalSeasons?.[s.season]?.stats || s.nationalTeam?.stats || null;
+    const ntCompRows = Object.keys(ntSeasonStats).length && ntSeasonTotal?.apps
+      ? `<tr class="sc-grp"><td colspan="7">${scCrest(s.nationalTeam?.name || '', 18)} ${esc(s.nationalTeam?.name || tr('Sélection nationale'))}</td></tr>${Object.entries(ntSeasonStats).map(([c, x]) => statRow(gzShort(c) !== c ? gzShort(c) : tr(c), x)).join('')}${statRow(tr('Total en sélection'), ntSeasonTotal)}`
+      : '';
+    const byComp = scCard(tr('Par compétition'), `<div class="sc-pad"><table class="data"><thead><tr><th></th>${['MJ', 'Tit.', 'Min', 'B', 'PD', 'Note'].map((x) => `<th class="num">${tr(x)}</th>`).join('')}</tr></thead><tbody>${Object.entries(s.stats.byCompetition).map(([c, x]) => statRow(gzShort(c) !== c ? gzShort(c) : tr(c), x)).join('')}${statRow(tr('Total en club'), s.stats.total)}${ntCompRows}</tbody></table></div>`, { cls: next ? 'c8' : 'c12' });
     const hasSquad = scSquadCard(s, here.length, ''), hasLeague = scLeagueCard(s, d, '');
     body = `<div class="sc-grid-player">${hero}${scRadar(prof) || ''}${form}${season}${vs.html}${minutes}${goals}${scSplits(s)}${scSquadCard(s, here.length, hasLeague ? 'c7' : 'c12')}${scLeagueCard(s, d, hasSquad ? 'c5' : 'c12')}${scAbilities(prof)}${fame.html}${training}${byComp}${nextCard}</div>`;
   } else if (tab === 'matches') {
@@ -9403,9 +9448,14 @@ function scPlayer(d) {
       <ul class="sc-changes">${(state.progressLog || []).slice(-8).reverse().map((x) => `<li><span>${esc(tr(x.ability))}</span><small>${esc(shortDate(x.gameDate))}</small><b>${x.from} → ${x.to}</b></li>`).join('')}</ul></div>`, { end: `<small>${trn(gainedSum, '+{n} point depuis le début du suivi', '+{n} points depuis le début du suivi')}</small>` }) : '';
     body = `${xpProgressionCard(s)}${profileCard(s)}${progressCard}${trainingCard(s)}`;
   } else if (tab === 'career') {
+    const ntSeasonStats = state.nationalSeasons?.[s.season]?.byCompetition || s.nationalTeam?.byCompetition || {};
+    const ntSeasonTotal = state.nationalSeasons?.[s.season]?.stats || s.nationalTeam?.stats || null;
+    const ntCareerRows = Object.keys(ntSeasonStats).length && ntSeasonTotal?.apps
+      ? `<tr class="sc-grp"><td colspan="7">${scCrest(s.nationalTeam?.name || '', 18)} ${esc(s.nationalTeam?.name || tr('Sélection nationale'))}</td></tr>${Object.entries(ntSeasonStats).map(([k, st]) => statRow(gzShort(k) !== k ? gzShort(k) : tr(k), st)).join('')}${statRow(tr('Total en sélection'), ntSeasonTotal)}`
+      : '';
     const compRows = several
-      ? `${clubs.map((c) => `<tr class="sc-grp"><td colspan="7">${scCrest(c.club, 18)} ${esc(c.club)}</td></tr>${Object.entries(c.byCompetition).map(([k, st]) => statRow(gzShort(k), st)).join('')}`).join('')}${statRow(tr('Total saison'), t)}`
-      : `${Object.entries(s.stats.byCompetition).map(([c, st]) => statRow(gzShort(c), st)).join('')}${statRow(tr('Total'), t)}`;
+      ? `${clubs.map((c) => `<tr class="sc-grp"><td colspan="7">${scCrest(c.club, 18)} ${esc(c.club)}</td></tr>${Object.entries(c.byCompetition).map(([k, st]) => statRow(gzShort(k), st)).join('')}`).join('')}${statRow(tr('Total en club'), t)}${ntCareerRows}`
+      : `${Object.entries(s.stats.byCompetition).map(([c, st]) => statRow(gzShort(c), st)).join('')}${statRow(tr('Total en club'), t)}${ntCareerRows}`;
     const race = s.scorerRace;
     body = `${reviewCard()}${scCard(tr('Par compétition'), `<div class="sc-pad"><table class="data"><thead><tr><th></th>${['MJ', 'Tit.', 'Min', 'B', 'PD', 'Note'].map((x) => `<th class="num">${tr(x)}</th>`).join('')}</tr></thead><tbody>${compRows}</tbody></table>
       <p class="sc-fine">${tr('Course au titre de meilleur buteur')}${colon()} ${race.myRank ? trn(race.myGoals, '{rank} avec {n} but', '{rank} avec {n} buts', { rank: ordinal(race.myRank) }) : tr('pas encore classé')} · ${tr('leader')}${colon()} ${trn(race.leaderGoals, '{n} but', '{n} buts')}${race.leaderTeam ? ` (${esc(race.leaderTeam)})` : ''}.</p></div>`)}${nationalCard(s)}${careerCard(s)}`;
@@ -10003,39 +10053,6 @@ async function runRepairTransferSchedule({ fromSettings = false } = {}) {
   }
 }
 
-function clubTacticsHtml(tactics, { compact = false } = {}) {
-  if (!tactics || (!tactics.attackingStyle && !tactics.formation)) return '';
-  const chips = [];
-  if (tactics.formation) chips.push(`<span class="mk-chip">${esc(tactics.formation)}</span>`);
-  if (tactics.attackingStyle) {
-    const isPoss = tactics.attackingStyle === 'Posesión';
-    chips.push(`<span class="mk-chip ${isPoss ? 'win' : 'gold'}">${esc(tactics.attackingStyle)}</span>`);
-  }
-  if (tactics.buildUp) chips.push(`<span class="mk-chip">${esc(tactics.buildUp)}</span>`);
-  if (!compact && tactics.attackingArea) chips.push(`<span class="mk-chip">Ataque: ${esc(tactics.attackingArea)}</span>`);
-  if (tactics.defensiveStyle) chips.push(`<span class="mk-chip">${esc(tactics.defensiveStyle)}</span>`);
-  if (!compact && tactics.pressing) chips.push(`<span class="mk-chip">Presión ${esc(tactics.pressing.toLowerCase())}</span>`);
-  if (!chips.length) return '';
-
-  const tipParts = [
-    tactics.positioning ? `Posic.: ${tactics.positioning}` : null,
-    tactics.containmentArea ? `Contención: ${tactics.containmentArea}` : null,
-    tactics.defensiveLine != null ? `Línea ${tactics.defensiveLine}/10` : null,
-    tactics.compactness != null ? `Compac. ${tactics.compactness}/10` : null,
-    tactics.supportRange != null ? `Apoyo ${tactics.supportRange}/10` : null,
-  ].filter(Boolean);
-  const titleAttr = tipParts.length ? ` title="${esc(tipParts.join(' · '))}"` : '';
-
-  if (compact) {
-    return `<div class="tac-row is-compact"${titleAttr}>${chips.join('')}</div>`;
-  }
-  return `<div class="tac-box"${titleAttr}>
-    <span class="tac-lbl">Estrategia</span>
-    <div class="tac-chips">${chips.join('')}</div>
-    ${tipParts.length ? `<small class="tac-meta">${esc(tipParts.join(' · '))}</small>` : ''}
-  </div>`;
-}
-
 function mkRenderArcadeList(root, clubsAll, ws) {
   const box = root.querySelector('#mk-arcade-results');
   const countEl = root.querySelector('#mk-arcade-count');
@@ -10045,7 +10062,7 @@ function mkRenderArcadeList(root, clubsAll, ws) {
   const filtered = clubsAll.filter((c) => {
     if (lg && (c.league || '') !== lg) return false;
     if (!q) return true;
-    return plainText(`${c.clubName || ''} ${c.league || ''} ${c.tactics?.formation || ''} ${c.tactics?.attackingStyle || ''} ${c.tactics?.buildUp || ''} ${c.tactics?.defensiveStyle || ''}`).includes(q);
+    return plainText(`${c.clubName || ''} ${c.league || ''}`).includes(q);
   });
   const limit = 60;
   const shown = filtered.slice(0, limit);
@@ -10068,7 +10085,6 @@ function mkRenderArcadeList(root, clubsAll, ws) {
           <small>${esc(c.league || 'Liga')}</small>
           ${full ? `<span class="mk-chip warn">Plantilla llena (${esc(countTxt)})</span>` : (Number.isFinite(Number(c.rosterCount)) ? `<small>· ${esc(countTxt)}</small>` : '')}
         </div>
-        ${clubTacticsHtml(c.tactics, { compact: true })}
       </div>
     </div>
     <button type="button" class="btn ${ws.open && !full ? 'primary' : ''} mk-arcade-btn" data-mkforce="${esc(c.clubRef)}"${disabled ? ' disabled' : ''}${full ? ' title="Este club alcanzó el máximo de 40 jugadores en Football Life 2027"' : ''}>${btnLabel}</button>
@@ -10233,7 +10249,6 @@ function renderMarket(page) {
             <div class="mk-prob-head"><span>Probabilidad de fichaje</span><b>${prob}%</b></div>
             <div class="mk-prob-bar"><i class="mk-prob-fill ${pbCls}" data-w="${prob}"></i></div>
           </div>
-          ${clubTacticsHtml(c.tactics)}
           <p class="mk-reason">${esc(c.reason || 'Perfil seguido por la dirección deportiva según tu rendimiento actual.')}</p>
           ${flags ? `<div class="mk-flags">${flags}</div>` : ''}
           <div class="mk-card-foot">${footHtml}</div>
@@ -10276,7 +10291,7 @@ function renderMarket(page) {
         </div>
         <div class="mk-ingame-list">
           ${saveOffers.map((o) => `<div class="mk-ingame-row">
-            <div class="mk-ingame-club">${mkCrestHtml(o.club, null, 'mk-crest')}<div><b>${esc(o.club || 'Club')}</b><small>Oferta real en Football Life 2027</small>${clubTacticsHtml(o.tactics, { compact: true })}</div></div>
+            <div class="mk-ingame-club">${mkCrestHtml(o.club, null, 'mk-crest')}<div><b>${esc(o.club || 'Club')}</b><small>Oferta real en Football Life 2027</small></div></div>
             <div class="mk-ingame-nums">
               <span class="mk-chip ${o.status === 'accepted' ? 'gold' : o.status === 'pending' ? 'win' : ''}">${esc(offerStatusLabel(o.status))}</span>
               ${o.salary ? `<span>Salario: <b>${esc(euros(o.salary))}</b></span>` : ''}
@@ -10286,7 +10301,7 @@ function renderMarket(page) {
             </div>
           </div>`).join('')}
           ${saveInterests.map((it) => `<div class="mk-ingame-row">
-            <div class="mk-ingame-club">${mkCrestHtml(it.club || it.name, null, 'mk-crest')}<div><b>${esc(it.club || it.name || 'Club')}</b><small>Seguimiento interno detectado en la partida</small>${clubTacticsHtml(it.tactics, { compact: true })}</div></div>
+            <div class="mk-ingame-club">${mkCrestHtml(it.club || it.name, null, 'mk-crest')}<div><b>${esc(it.club || it.name || 'Club')}</b><small>Seguimiento interno detectado en la partida</small></div></div>
             <div class="mk-ingame-nums"><span class="mk-chip gold">Interés real</span></div>
           </div>`).join('')}
         </div>
@@ -10376,11 +10391,16 @@ function chCacheKey() {
   const s = state.snapshot;
   const kfCount = Object.keys(state.keyFixtures || {}).length;
   const chEval = state.challenges?.lastEvalDate || '';
+  const recDone = Object.values(state.challenges?.records || {}).filter((r) => r?.status === 'completed').length;
   const aff = state.lifeHub?.pendingSaveEffects?.affectionDelta || 0;
   const strict = settings?.strictChallengeMode ? 1 : 0;
   const lifeFx = settings?.lifeSaveEffects ? 1 : 0;
   const apps = s?.stats?.total?.apps || 0;
-  return `${state.careerId}|${s?.gameDate || ''}|${state.lastSync?.at || state.lastSync?.gameDate || ''}|${apps}|${kfCount}|${chEval}|${aff}|${strict}|${lifeFx}`;
+  const ntApps = s?.nationalTeam?.stats?.apps || 0;
+  const trophyCount = (s?.trophies || []).length;
+  const recGoals = s?.player?.careerRecords?.combinedTotals?.goals || 0;
+  const potyCount = (s?.playerOfYear || []).length;
+  return `${state.careerId}|${s?.gameDate || ''}|${state.lastSync?.at || state.lastSync?.gameDate || ''}|${apps}|${ntApps}|${trophyCount}|${kfCount}|${chEval}|${recDone}|${recGoals}|${potyCount}|${aff}|${strict}|${lifeFx}`;
 }
 
 function normalizeChallengesData(res, prev = null) {
@@ -10419,14 +10439,14 @@ function chLoadData() {
       }
       const normalized = res ? normalizeChallengesData(res, chCache.data) : { empty: true };
       chCache = { key, data: normalized, loading: null, error: null };
-      if (current === 'challenges') render();
+      if (current === 'challenges' || current === 'records') render();
     }).catch((err) => {
       if (chCacheKey() !== key) {
         if (chCache.loading === p) chCache.loading = null;
         return;
       }
       chCache = { key, data: chCache.data, loading: null, error: err?.message || String(err) };
-      if (current === 'challenges') render();
+      if (current === 'challenges' || current === 'records') render();
     });
     chCache.loading = p;
   }
@@ -10464,6 +10484,13 @@ function chChallengeCardHtml(c) {
   const stLabel = status === 'completed' ? 'Completado ✓' : status === 'failed' ? 'Fallado ✕' : 'En curso';
   const stCls = status === 'completed' ? 'win' : status === 'failed' ? 'loss' : '';
   const aff = Number(c.affectionDelta) || 0;
+  const kindBadge = c.kind === 'season_nt_caps'
+    ? `<span class="mk-chip gold">${esc(tr('Sélection'))}</span>`
+    : c.kind === 'season_trophies'
+      ? `<span class="mk-chip gold">🏆 ${esc(tr('Palmarès'))}</span>`
+      : c.kind === 'season_clean_sheets'
+        ? '<span class="mk-chip">🛡️ Portería a cero</span>'
+        : '';
   return `<article class="ch-item is-${esc(status)}">
     <div class="ch-item-top">
       <h3>${esc(c.title || 'Reto')}</h3>
@@ -10478,6 +10505,7 @@ function chChallengeCardHtml(c) {
       <div class="ch-bar"><i class="ch-bar-fill" data-w="${pctVal}"></i></div>
     </div>
     <div class="ch-rewards">
+      ${kindBadge}
       ${c.xpReward ? `<span class="ch-xp-pill">+${fmtNum(c.xpReward)} XP</span>` : ''}
       ${aff > 0 ? `<span class="ch-coach-pill">+${aff} Relación técnico</span>` : ''}
     </div>
@@ -10703,7 +10731,8 @@ function renderChallenges(page) {
 
   let heroHtml;
   if (nextKf) {
-    const isHome = nextKf.home === myClub;
+    const myTeam = nextKf.isNational ? (nextKf.team || s.nationalTeam?.name || '') : myClub;
+    const isHome = nextKf.home === myTeam;
     const opp = isHome ? nextKf.away : nextKf.home;
     const reasonsHtml = (nextKf.reasons || []).map((r) => `<span class="mk-chip gold">${esc(r)}</span>`).join('');
     heroHtml = `<section class="ch-hero">
@@ -10711,15 +10740,16 @@ function renderChallenges(page) {
         <div class="ch-hero-kicker">
           <span class="ch-kicker">Próximo partido clave</span>
           <span class="ch-x2-badge">XP ×${Number(nextKf.multiplier) || 2}</span>
+          ${nextKf.isNational ? `<span class="mk-chip gold">${esc(tr('Sélection'))}</span>` : ''}
           ${nextKf.major ? '<span class="mk-chip win">Gran cita</span>' : ''}
           <span class="mk-chip">${isHome ? 'Local' : 'Visitante'}</span>
         </div>
         <button type="button" class="btn ch-toggle-btn" data-chtoggle="${esc(nextKf.key)}" data-chforce="0"${chBusy ? ' disabled' : ''}>Quitar marca clave</button>
       </div>
       <div class="ch-hero-match">
-        <div class="ch-hero-side home${nextKf.home === myClub ? ' is-me' : ''}"><b>${esc(nextKf.home)}</b>${mkCrestHtml(nextKf.home, null, 'mk-crest')}</div>
+        <div class="ch-hero-side home${nextKf.home === myTeam ? ' is-me' : ''}"><b>${esc(nextKf.home)}</b>${mkCrestHtml(nextKf.home, null, 'mk-crest')}</div>
         <span class="ch-hero-vs">VS</span>
-        <div class="ch-hero-side away${nextKf.away === myClub ? ' is-me' : ''}">${mkCrestHtml(nextKf.away, null, 'mk-crest')}<b>${esc(nextKf.away)}</b></div>
+        <div class="ch-hero-side away${nextKf.away === myTeam ? ' is-me' : ''}">${mkCrestHtml(nextKf.away, null, 'mk-crest')}<b>${esc(nextKf.away)}</b></div>
       </div>
       <div class="ch-hero-meta">
         <span><b>${esc(fmtDate(nextKf.date, { weekday: 'long', day: 'numeric', month: 'long' }))}</b></span>
@@ -10754,18 +10784,20 @@ function renderChallenges(page) {
       ${upcoming.length > 8 ? `<button type="button" class="btn ch-toggle-btn" id="ch-up-more">${chShowAllUpcoming ? 'Ver menos' : `Ver todos (${upcoming.length})`}</button>` : ''}
     </div>
     ${upShown.length ? `<div class="ch-upcoming-list">${upShown.map((f) => {
-      const isHome = f.home === myClub;
+      const myTeam = f.isNational ? (f.team || s.nationalTeam?.name || '') : myClub;
+      const isHome = f.home === myTeam;
+      const ntChip = f.isNational ? `<span class="mk-chip gold">${esc(tr('Sélection'))}</span>` : '';
       const keyBadge = f.isKey ? `<span class="ch-x2-badge">XP ×${Number(f.multiplier) || 2}</span>` : '';
       const rChips = (f.reasons || []).slice(0, 2).map((r) => `<span class="mk-chip">${esc(r)}</span>`).join('');
       return `<div class="ch-up-row${f.isKey ? ' is-key' : ''}">
         <div class="ch-up-date"><b>${esc(shortDate(f.date))}</b><small>${esc(gzShort(f.competition || ''))}${f.round ? ` · J${f.round}` : ''}</small></div>
         <div class="ch-up-teams">
-          <span class="${f.home === myClub ? 'is-me' : ''}">${esc(f.home)}</span>
+          <span class="${f.home === myTeam ? 'is-me' : ''}">${esc(f.home)}</span>
           <small>vs</small>
-          <span class="${f.away === myClub ? 'is-me' : ''}">${esc(f.away)}</span>
+          <span class="${f.away === myTeam ? 'is-me' : ''}">${esc(f.away)}</span>
           <span class="mk-chip">${isHome ? 'Local' : 'Visitante'}</span>
         </div>
-        <div class="ch-up-tags">${keyBadge}${rChips}</div>
+        <div class="ch-up-tags">${ntChip}${keyBadge}${rChips}</div>
         <button type="button" class="btn ${f.isKey ? '' : 'primary'} ch-toggle-btn" data-chtoggle="${esc(f.key)}" data-chforce="${f.isKey ? '0' : '1'}"${chBusy ? ' disabled' : ''}>${f.isKey ? 'Quitar clave' : 'Marcar clave (×2)'}</button>
       </div>`;
     }).join('')}</div>` : `<p class="fineprint">Sin partidos próximos en el calendario de la partida.</p>`}
@@ -10834,6 +10866,26 @@ function renderChallenges(page) {
 
   const stats = chView.stats || {};
   const strictOn = Boolean(chView.strictMode ?? settings?.strictChallengeMode);
+  const recList = Array.isArray(chView.records) ? chView.records : [];
+  const recDone = recList.filter((r) => r.status === 'completed').length;
+  const recXp = recList.filter((r) => r.status === 'completed').reduce((sum, r) => sum + (Number(r.xpReward) || 0), 0);
+  const topActiveRecs = recList
+    .filter((r) => r.status !== 'completed')
+    .sort((a, b) => (b.progressPct || 0) - (a.progressPct || 0) || (b.xpReward || 0) - (a.xpReward || 0))
+    .slice(0, 3);
+  const recordsPreviewHtml = recList.length ? `<section class="ch-card rec-teaser">
+    <div class="ch-card-head">
+      <div>
+        <h2>Récords históricos de carrera</h2>
+        <span class="ch-card-sub">${recDone} / ${recList.length} superados · +${fmtNum(recXp)} XP conseguidos · Recompensas masivas según dificultad</span>
+      </div>
+      <button type="button" class="btn primary" id="ch-go-records">${hi('sparkles')}<span>Abrir Récords</span></button>
+    </div>
+    <div class="rec-teaser-grid">${topActiveRecs.map((r) => `<div class="rec-mini">
+      <div class="rec-mini-top"><span class="rec-tier is-${esc(r.tier || 'epic')}">${esc(recTierLabel(r.tier))}</span><b>${esc(r.title)}</b><span class="ch-xp-pill">+${fmtNum(r.xpReward)} XP</span></div>
+      <small>${esc(r.current)} / ${esc(r.target)} ${esc(r.unit || '')} (${Math.round(Number(r.progressPct) || 0)}%)</small>
+    </div>`).join('')}</div>
+  </section>` : '';
 
   page.innerHTML = `<div class="ch-wrap">
     <header class="ch-head">
@@ -10860,11 +10912,15 @@ function renderChallenges(page) {
       ${monthlyHtml}
       ${annualHtml}
     </div>
+    ${recordsPreviewHtml}
     ${historyHtml}
   </div>`;
 
   // CSP: aplicar anchos de barras mediante JS (sin style inline en HTML).
   page.querySelectorAll('[data-w]').forEach((i) => { i.style.width = `${i.dataset.w}%`; });
+
+  const goRecBtn = page.querySelector('#ch-go-records');
+  if (goRecBtn) goRecBtn.onclick = () => go('records');
 
   const cfgBtn = page.querySelector('#ch-open-config');
   if (cfgBtn) cfgBtn.onclick = () => openCompetitionConfigModal(config, s);
@@ -10948,12 +11004,164 @@ function renderChallenges(page) {
   }
 }
 
+// ---------- Vista: Récords de Carrera ----------
+let recFilter = 'all';
+
+function recTierLabel(tier) {
+  return tier === 'mythic' ? 'Mítico' : tier === 'legendary' ? 'Legendario' : 'Épico';
+}
+
+function recCategoryLabel(cat) {
+  return ({
+    premios: 'Premios',
+    goles: 'Goles y Asistencias',
+    club: 'Récord de Club',
+    seleccion: 'Selección',
+    palmares: 'Palmarés',
+    trayectoria: 'Trayectoria',
+  }[cat] || 'Carrera');
+}
+
+function renderRecords(page) {
+  if (!state?.snapshot) { page.innerHTML = needSync(); return; }
+  const s = state.snapshot;
+  const data = chLoadData();
+
+  if (!data || data.empty) {
+    page.innerHTML = `<div class="ch-wrap">
+      <header class="ch-head">
+        <div class="ch-head-id">
+          ${mkCrestHtml(s.club?.name, null, 'mk-head-crest')}
+          <div>
+            <h1>Récords de Carrera</h1>
+            <p>${esc(s.player?.name || 'Jugador')} · ${esc(s.club?.name || '')}</p>
+          </div>
+        </div>
+      </header>
+      <div class="ch-card"><p class="fineprint">${chCache.error ? `Error al cargar: ${esc(chCache.error)}` : 'Cargando récords de carrera…'}</p></div>
+    </div>`;
+    return;
+  }
+
+  const chView = data.challenges || {};
+  const records = Array.isArray(chView.records) ? chView.records : [];
+  const metrics = chView.recordMetrics || {};
+  const completedCount = records.filter((r) => r.status === 'completed').length;
+  const earnedXp = records.filter((r) => r.status === 'completed').reduce((sum, r) => sum + (Number(r.xpReward) || 0), 0);
+  const remainingXp = records.filter((r) => r.status !== 'completed').reduce((sum, r) => sum + (Number(r.xpReward) || 0), 0);
+
+  const kpis = [
+    ['Goles carrera', metrics.combinedGoals ?? 0],
+    ['Asistencias', metrics.combinedAssists ?? 0],
+    ['Partidos', metrics.combinedApps ?? 0],
+    ['Títulos', metrics.totalTrophies ?? 0],
+    ['Balones de Oro', metrics.awards?.world ?? 0],
+    ['Mejor de Europa', metrics.awards?.europe ?? 0],
+    [`Goles ${s.club?.name || 'club'}`, metrics.currentClubGoals ?? 0],
+    ...(metrics.ntName ? [[`Goles ${metrics.ntName}`, metrics.ntGoals ?? 0]] : []),
+  ];
+
+  const filters = [
+    ['all', `Todos (${records.length})`],
+    ['active', `En curso (${records.length - completedCount})`],
+    ['completed', `Superados (${completedCount})`],
+    ['mythic', 'Míticos'],
+    ['legendary', 'Legendarios'],
+    ['epic', 'Épicos'],
+    ['premios', 'Premios'],
+    ['goles', 'Goles / Club'],
+    ['palmares', 'Palmarés'],
+  ];
+
+  const filtered = records.filter((r) => {
+    if (recFilter === 'all') return true;
+    if (recFilter === 'active') return r.status !== 'completed';
+    if (recFilter === 'completed') return r.status === 'completed';
+    if (recFilter === 'mythic' || recFilter === 'legendary' || recFilter === 'epic') return r.tier === recFilter;
+    if (recFilter === 'goles') return r.category === 'goles' || r.category === 'club' || r.category === 'seleccion';
+    return r.category === recFilter;
+  });
+
+  const tierRank = { mythic: 0, legendary: 1, epic: 2 };
+  const sorted = [...filtered].sort((a, b) => {
+    const aDone = a.status === 'completed' ? 1 : 0;
+    const bDone = b.status === 'completed' ? 1 : 0;
+    if (aDone !== bDone) return aDone - bDone;
+    if (aDone === 0) return (b.progressPct || 0) - (a.progressPct || 0) || (tierRank[a.tier] ?? 9) - (tierRank[b.tier] ?? 9);
+    return (b.xpReward || 0) - (a.xpReward || 0);
+  });
+
+  const cardsHtml = sorted.length
+    ? sorted.map((r) => {
+      const done = r.status === 'completed';
+      const pct = Math.max(0, Math.min(100, Math.round(Number(r.progressPct) || 0)));
+      const aff = Number(r.affectionDelta) || 0;
+      return `<article class="rec-card is-${esc(r.tier || 'epic')}${done ? ' is-completed' : ''}">
+        <div class="rec-card-top">
+          <div class="rec-badges">
+            <span class="rec-tier is-${esc(r.tier || 'epic')}">${esc(recTierLabel(r.tier))}</span>
+            <span class="mk-chip">${esc(recCategoryLabel(r.category))}</span>
+          </div>
+          <span class="ch-status ${done ? 'win' : ''}">${done ? 'Superado ✓' : 'En curso'}</span>
+        </div>
+        <h3>${esc(r.title)}</h3>
+        <p class="ch-item-desc">${esc(r.description)}</p>
+        <div class="ch-prog">
+          <div class="ch-prog-row">
+            <span>${esc(fmtNum(r.current))} / ${esc(fmtNum(r.target))}${r.unit ? ` ${esc(r.unit)}` : ''}</span>
+            <b>${pct}%</b>
+          </div>
+          <div class="ch-bar"><i class="ch-bar-fill" data-w="${pct}"></i></div>
+        </div>
+        <div class="ch-rewards">
+          <span class="ch-xp-pill rec-xp-big">+${fmtNum(r.xpReward)} XP</span>
+          ${aff > 0 ? `<span class="ch-coach-pill">+${aff} Relación técnico</span>` : ''}
+          ${done && r.resolvedAt ? `<span class="rec-done-date">${esc(shortDate(r.resolvedAt))}</span>` : ''}
+        </div>
+      </article>`;
+    }).join('')
+    : '<p class="fineprint">No hay récords en esta categoría todavía.</p>';
+
+  page.innerHTML = `<div class="ch-wrap">
+    <header class="ch-head">
+      <div class="ch-head-id">
+        ${mkCrestHtml(s.club?.name, null, 'mk-head-crest')}
+        <div>
+          <h1>Récords de Carrera</h1>
+          <p>${esc(s.player?.name || 'Jugador')} · Retos históricos y leyendas a batir (nunca se pierden en modo exigente)</p>
+          <div class="ch-head-meta">
+            <span class="mk-chip win">${completedCount} / ${records.length} superados</span>
+            <span class="mk-chip gold">+${fmtNum(earnedXp)} XP conseguidos</span>
+            <span class="mk-chip">${fmtNum(remainingXp)} XP disponibles en juego</span>
+          </div>
+        </div>
+      </div>
+      <div class="ch-head-acts">
+        <button type="button" class="btn" id="rec-go-challenges">${hi('flag')}<span>Retos y Partidos Clave</span></button>
+      </div>
+    </header>
+    <section class="rec-kpis">${kpis.map(([lbl, val]) => `<div class="rec-kpi"><span>${esc(lbl)}</span><b>${esc(fmtNum(val))}</b></div>`).join('')}</section>
+    <div class="rec-filters" role="tablist" aria-label="Filtrar récords">${filters.map(([id, label]) => `<button type="button" class="rec-filter${recFilter === id ? ' on' : ''}" data-recf="${esc(id)}" aria-selected="${recFilter === id}">${esc(label)}</button>`).join('')}</div>
+    <section class="rec-grid">${cardsHtml}</section>
+  </div>`;
+
+  page.querySelectorAll('[data-w]').forEach((i) => { i.style.width = `${i.dataset.w}%`; });
+  page.querySelectorAll('[data-recf]').forEach((b) => {
+    b.onclick = () => {
+      recFilter = b.dataset.recf;
+      if (current === 'records') render();
+    };
+  });
+  const backCh = page.querySelector('#rec-go-challenges');
+  if (backCh) backCh.onclick = () => go('challenges');
+}
+
 // ---------- Vista: Mercado y Representantes ----------
 let agentesCache = { key: null, data: null, loading: null, error: null };
 let agBusy = false;
 let agOfferQuery = '';
 let agValidationResult = null;
-let agDecisionFeedback = null;
+let agDecisionFeedback = null; // { kind: 'ok'|'err'|'info', title: string, body: string }
 let agScrollToValidator = false;
 
 const AG_ARCHETYPE_INFO = {
@@ -11005,6 +11213,76 @@ function agClubLevelChipsHtml(item) {
     ${hasMedia ? `<span class="mk-chip">Media XI: ${esc(String(item.mediaXI))}</span>` : ''}
     ${hasNota ? `<span class="mk-chip">Nota club: ${esc(String(item.notaEquipo))}/100</span>` : ''}
     ${src ? `<span class="mk-chip">Fuente: ${esc(src)}</span>` : ''}
+  </div>`;
+}
+
+function agTacticalHtml(item, { detailed = false } = {}) {
+  const tp = item?.tacticalProfile;
+  if (!tp) return '';
+  const fit = tp.schemeFit || null;
+  const fitCls = fit?.status === 'exact'
+    ? 'win'
+    : fit?.status === 'compatible'
+      ? 'gold'
+      : fit?.status === 'adapt'
+        ? 'warn'
+        : '';
+  const formTxt = tp.formation
+    ? `${tp.formation}${tp.commonFormation ? ` (${tp.commonFormation})` : ''}`
+    : '';
+  const tac = tp.tactics || null;
+
+  if (!detailed) {
+    const lineParts = tac
+      ? [
+          tac.buildUpLabel,
+          tac.attackAreaLabel,
+          tac.defensiveLine != null ? `Línea ${tac.defensiveLine}/10` : null,
+          tac.compactness != null ? `Compacidad ${tac.compactness}/10` : null,
+        ].filter(Boolean)
+      : [];
+    const compactLine = lineParts.length ? lineParts.join(' · ') : (tp.slidersSummary || '');
+    if (!formTxt && !tp.coach && !tp.styleTag && !fit?.label && !compactLine) return '';
+    return `<div class="ag-tac-strip">
+      <div class="ag-dest-meta">
+        ${formTxt ? `<span class="ag-tac-chip">${esc(formTxt)}</span>` : ''}
+        ${tp.coach ? `<span class="ag-tac-chip">Míster: ${esc(tp.coach)}</span>` : ''}
+        ${tp.styleTag ? `<span class="ag-tac-chip">${esc(tp.styleTag)}</span>` : ''}
+        ${fit?.label ? `<span class="mk-chip ${fitCls}">${esc(fit.label)}</span>` : ''}
+      </div>
+      ${compactLine ? `<p class="ag-tac-line">${esc(compactLine)}</p>` : ''}
+    </div>`;
+  }
+
+  const atkLines = tac
+    ? [tac.attackStyleLabel, tac.buildUpLabel, tac.attackAreaLabel, tac.positioningLabel].filter(Boolean)
+    : (tp.attackSummary ? [tp.attackSummary] : []);
+  const defLines = tac
+    ? [
+        tac.defensiveStyleLabel,
+        tac.containmentLabel,
+        tac.pressingLabel,
+        [
+          tac.defensiveLine != null ? `Línea ${tac.defensiveLine}/10` : null,
+          tac.compactness != null ? `Compacidad ${tac.compactness}/10` : null,
+          tac.supportRange != null ? `Apoyo ${tac.supportRange}/10` : null,
+        ].filter(Boolean).join(' · ') || null,
+      ].filter(Boolean)
+    : [tp.defenseSummary, tp.slidersSummary].filter(Boolean);
+  const rolesTxt = Array.isArray(tp.rolesEs) && tp.rolesEs.length ? tp.rolesEs.join(' · ') : '';
+
+  return `<div class="ag-tac-box">
+    <div class="ag-dest-meta">
+      ${tp.coach ? `<span class="ag-tac-chip">Míster: ${esc(tp.coach)}</span>` : ''}
+      ${formTxt ? `<span class="ag-tac-chip">Formación: ${esc(formTxt)}</span>` : ''}
+      ${tp.styleTag ? `<span class="ag-tac-chip">${esc(tp.styleTag)}</span>` : ''}
+      ${fit?.label ? `<span class="mk-chip ${fitCls}">${esc(fit.label)}</span>` : ''}
+    </div>
+    ${rolesTxt ? `<p class="ag-tac-roles"><b>XI tipo:</b> ${esc(rolesTxt)}</p>` : ''}
+    ${(atkLines.length || defLines.length) ? `<div class="ag-tac-grid">
+      ${atkLines.length ? `<div class="ag-tac-col"><strong>Ataque</strong>${atkLines.map((l) => `<span>${esc(l)}</span>`).join('')}</div>` : ''}
+      ${defLines.length ? `<div class="ag-tac-col"><strong>Defensa y bloque</strong>${defLines.map((l) => `<span>${esc(l)}</span>`).join('')}</div>` : ''}
+    </div>` : ''}
   </div>`;
 }
 
@@ -11398,6 +11676,12 @@ function renderMercadoAgentes(page) {
   const curPartPct = Math.round((Number(clubLevel.participationFactor ?? parts.participationFactor ?? 1) || 0) * 100);
   const curShowcaseBonus = Number(clubLevel.showcaseBonus ?? parts.showcaseBonus ?? 0) || 0;
   const optaPulse = maView.optaPulse || rep.optaPulse || null;
+  const optaMinChip = optaPulse
+    ? (optaPulse.minutesLabel
+      || ((optaPulse.minutes != null || optaPulse.starts != null)
+        ? `${Number(optaPulse.minutes ?? 0)} min · ${Number(optaPulse.starts ?? 0)} tit.`
+        : (optaPulse.ratingLabel || '0 min · 0 tit.')))
+    : '';
   const optaStripHtml = optaPulse ? `<div class="ag-opta-strip">
     <div class="ag-opta-head">
       <strong>Pulso Opta</strong>
@@ -11405,7 +11689,8 @@ function renderMercadoAgentes(page) {
     </div>
     <div class="ag-opta-badges">
       <span class="mk-chip">${esc(optaPulse.gaPer90Label || `${Number(optaPulse.gaPer90 ?? 0).toFixed(2)} G+A/90`)}</span>
-      <span class="mk-chip">${esc(optaPulse.ratingLabel || `Nota ${optaPulse.avgRating != null ? Number(optaPulse.avgRating).toFixed(1) : '—'}`)}</span>
+      <span class="mk-chip">${esc(optaMinChip)}</span>
+      ${optaPulse.tableBadge ? `<span class="mk-chip">${esc(optaPulse.tableBadge)}</span>` : ''}
       ${optaPulse.primeraRadar ? '<span class="mk-chip win">Radar de Primera activo</span>' : ''}
     </div>
     ${optaPulse.summary ? `<p class="fineprint">${esc(optaPulse.summary)}</p>` : ''}
@@ -11528,7 +11813,7 @@ function renderMercadoAgentes(page) {
       </div>
       ${agClubLevelChipsHtml(c)}
       ${agRoleBadgeHtml(c.rolePrediction, { showWarning: true })}
-      ${clubTacticsHtml(c.tactics)}
+      ${agTacticalHtml(c, { detailed: false })}
       <p class="ag-agent-desc">${esc(c.reason || '')}</p>
       <div class="ag-dest-foot">
         <span class="mk-chip">Encaje: ${Math.round((Number(c.positionalFit) || 0) * 100)}%</span>
@@ -11589,7 +11874,7 @@ function renderMercadoAgentes(page) {
     </div>
     ${agClubLevelChipsHtml(vRes)}
     ${agRoleBadgeHtml(vRes.rolePrediction, { showWarning: true })}
-    ${clubTacticsHtml(vRes.tactics)}
+    ${agTacticalHtml(vRes, { detailed: true })}
     ${(vRes.reasons || []).length ? `<ul class="ag-val-reasons">${vRes.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
     ${vRes.criteria ? `<div class="ag-agent-meta">
       <span class="mk-chip ${vRes.criteria.leagueOk ? 'win' : 'warn'}">Liga ${vRes.criteria.leagueOk ? '✓' : '✕'}</span>
@@ -11628,7 +11913,7 @@ function renderMercadoAgentes(page) {
     <div class="ag-card-head">
       <div>
         <h2>Comprobar oferta de FL27</h2>
-        <span class="ch-card-sub">Evalúa al instante si una oferta del juego encaja con tu proyecto y envía oferta o ficha directamente en Football Life 2027.</span>
+        <span class="ch-card-sub">Evalúa si un club encaja con tu proyecto, consulta su táctica y envía oferta o ficha directamente en Football Life 2027.</span>
       </div>
     </div>
     ${agDecisionBannerHtml}
@@ -11637,9 +11922,9 @@ function renderMercadoAgentes(page) {
     <div class="ag-val-row">
       <label class="ch-field">
         <span>Buscar club de FL27</span>
-        <input type="search" id="ag-offer-query" list="ag-clubs-dl" value="${esc(agOfferQuery)}" placeholder="Escribe un club (ej. Real Sociedad, Galatasaray…)" autocomplete="off"${agBusy ? ' disabled' : ''}>
+        <input type="search" id="ag-offer-query" list="ag-clubs-dl" value="${esc(agOfferQuery)}" placeholder="Escribe un club para validar oferta o ver su táctica (ej. Real Sociedad…)" autocomplete="off"${agBusy ? ' disabled' : ''}>
       </label>
-      <button type="button" class="btn primary" id="ag-validate-btn"${agBusy ? ' disabled' : ''}>Validar oferta</button>
+      <button type="button" class="btn primary" id="ag-validate-btn"${agBusy ? ' disabled' : ''}>Validar / Ver estilo</button>
     </div>
     ${vBoxHtml}
   </section>`;
@@ -11872,9 +12157,6 @@ function renderMercadoAgentes(page) {
     }
   };
 
-  const decBannerClose = page.querySelector('#ag-dec-banner-close');
-  if (decBannerClose) decBannerClose.onclick = () => { agDecisionFeedback = null; render(); };
-
   const qInput = page.querySelector('#ag-offer-query');
   if (qInput) {
     qInput.oninput = () => { agOfferQuery = qInput.value; };
@@ -11882,6 +12164,9 @@ function renderMercadoAgentes(page) {
   }
   const valBtn = page.querySelector('#ag-validate-btn');
   if (valBtn) valBtn.onclick = () => runValidate({ clubQuery: qInput ? qInput.value : agOfferQuery });
+
+  const decBannerClose = page.querySelector('#ag-dec-banner-close');
+  if (decBannerClose) decBannerClose.onclick = () => { agDecisionFeedback = null; render(); };
 
   page.querySelectorAll('[data-agvalref]').forEach((b) => {
     b.onclick = () => {
@@ -12108,7 +12393,7 @@ function renderPantheon(page) {
     </div></header>`;
 
   // ----- La fiche -----
-  const rec = state.resolvedCareerRecords || s.player?.careerRecords;
+  const rec = s.player?.careerRecords;
   const aliases = state.clubAliases || {};
   const recClubNames = (rec?.clubs || []).map((c) => aliases[String(c.clubRef)] || c.name).filter(Boolean);
   const clubsPlayed = [...new Set([...recClubNames, ...seasons.map((x) => x.club), club])];
@@ -12121,6 +12406,27 @@ function renderPantheon(page) {
   const bioCard = nextChapters.length ? `<section class="pt-card pt-bio" id="pt-bio"><h2>${tr('Biographie')}</h2>${nextChapters.map((c) => `<h3>${esc(c.title)}</h3><p>${esc(c.text)}</p>`).join('')}</section>` : '';
 
   // ----- Les statistiques : un tableau par compétition, une ligne par saison, de la plus récente à la plus ancienne -----
+  const compLabel = (c) => { const sh = gzShort(c); return sh !== c ? sh : tr(c); };
+  const rawNtSeasons = Object.values(state.nationalSeasons || {});
+  const ntSeasons = rawNtSeasons.length
+    ? rawNtSeasons.sort((a, b) => String(a.season).localeCompare(String(b.season)))
+    : (s.nationalTeam?.stats?.apps || s.nationalTeam?.participations?.length || s.nationalTeam?.trophies?.length
+      ? [{
+          season: s.season || '',
+          team: s.nationalTeam.name,
+          teamRef: s.nationalTeam.ref,
+          stats: s.nationalTeam.stats,
+          byCompetition: s.nationalTeam.byCompetition || {},
+          trophies: s.nationalTeam.trophies || [],
+          participations: s.nationalTeam.participations || [],
+          log: (s.nationalTeam.fixtures || []).filter((f) => f.played && f.me).map((f) => ({
+            date: f.date, home: f.home, away: f.away, score: f.score, comp: f.competition, isNational: true,
+            team: s.nationalTeam.name, minutes: f.me.minutes, starter: f.me.starter, rating: f.me.rating, goals: f.me.goals, assists: f.me.assists,
+            motm: Boolean(f.motm?.name === p.name),
+          })),
+        }]
+      : []);
+
   const byComp = new Map();
   for (const x of [...seasons].reverse()) {
     const list = Object.entries(x.byCompetition || {});
@@ -12129,21 +12435,35 @@ function renderPantheon(page) {
       byComp.get(c).push({ season: x.season, club: x.club, t });
     }
   }
-  const nat = s.nationalTeam;
-  if (nat?.stats?.apps) byComp.set(nat.name, [{ season: s.season, club: nat.name, t: nat.stats }]);
+  for (const ns of [...ntSeasons].reverse()) {
+    const ntList = Object.entries(ns.byCompetition || {});
+    const ntTeamName = ns.team || s.nationalTeam?.name || p.nationality || tr('Sélection nationale');
+    const entries = ntList.length ? ntList : (ns.stats?.apps ? [[ntTeamName, ns.stats]] : []);
+    for (const [c, t] of entries) {
+      if (!t?.apps) continue;
+      if (!byComp.has(c)) byComp.set(c, []);
+      byComp.get(c).push({ season: ns.season, club: ntTeamName, t, isNational: true });
+    }
+  }
   const compKey = byComp.has(view.ptComp) ? view.ptComp : 'all';
-  const seasonList = [...new Set(seasons.map((x) => x.season))].reverse();
+  const seasonList = [...new Set([...seasons.map((x) => x.season), ...ntSeasons.map((x) => x.season)].filter(Boolean))].sort().reverse();
   const seasonKey = seasonList.includes(view.ptSeason) ? view.ptSeason : 'all';
   const cols = `<colgroup><col class="c-s"><col class="c-c"><col><col><col><col><col><col></colgroup>`;
-  const head = `<thead><tr><th>${tr('Saison')}</th><th>${tr('Club')}</th><th class="n">${tr('Matchs')}</th><th class="n">${tr('Titulaire')}</th><th class="n">${tr('Buts')}</th><th class="n">${tr('Passes D.')}</th><th class="n">${tr('Minutes')}</th><th class="n">${tr('Note')}</th></tr></thead>`;
+  const head = `<thead><tr><th>${tr('Saison')}</th><th>${tr('Équipe')}</th><th class="n">${tr('Matchs')}</th><th class="n">${tr('Titulaire')}</th><th class="n">${tr('Buts')}</th><th class="n">${tr('Passes D.')}</th><th class="n">${tr('Minutes')}</th><th class="n">${tr('Note')}</th></tr></thead>`;
   const cells = (t) => `<td class="n">${t.apps ?? 0}</td><td class="n">${t.starts ?? 0}</td><td class="n">${t.goals ?? 0}</td><td class="n">${t.assists ?? 0}</td><td class="n">${t.minutes != null ? fmtNum(t.minutes) : '—'}</td><td class="n">${ratingChip(t.avgRating)}</td>`;
   const groups = [...byComp].filter(([c]) => compKey === 'all' || c === compKey).map(([c, rows]) => {
     const shown = rows.filter((r) => seasonKey === 'all' || r.season === seasonKey);
     if (!shown.length) return '';
-    return `<div class="pt-grp"><h3>${skLogo(c, 28)}<span>${esc(c)}</span></h3><div class="pt-tw"><table class="pt-table">${cols}${head}<tbody>${shown.map((r) => `<tr><td>${esc(r.season)}</td><td class="pt-cut">${crestHtml(r.club, ' sc-crest s18')}<span>${esc(r.club)}</span></td>${cells(r.t)}</tr>`).join('')}${shown.length > 1 ? `<tr class="sum"><td colspan="2">${tr('Total')}</td>${cells(sumStats(shown.map((r) => r.t)))}</tr>` : ''}</tbody></table></div></div>`;
+    return `<div class="pt-grp"><h3>${skLogo(c, 28)}<span>${esc(compLabel(c))}</span></h3><div class="pt-tw"><table class="pt-table">${cols}${head}<tbody>${shown.map((r) => `<tr><td>${esc(r.season)}</td><td class="pt-cut">${crestHtml(r.club, ' sc-crest s18')}<span>${esc(r.club)}</span></td>${cells(r.t)}</tr>`).join('')}${shown.length > 1 ? `<tr class="sum"><td colspan="2">${tr('Total')}</td>${cells(sumStats(shown.map((r) => r.t)))}</tr>` : ''}</tbody></table></div></div>`;
   }).join('');
   const clubSeasons = seasons.filter((x) => seasonKey === 'all' || x.season === seasonKey);
-  const clubTotal = compKey === 'all' && clubSeasons.length ? `<div class="pt-tw"><table class="pt-table pt-grand">${cols}<tbody><tr class="sum"><td colspan="2">${tr('Total en club')}</td>${cells(sumStats(clubSeasons.map((x) => x.stats)))}</tr></tbody></table></div>` : '';
+  const ntFilteredSeasons = ntSeasons.filter((x) => (seasonKey === 'all' || x.season === seasonKey) && x.stats?.apps);
+  const grandRows = [
+    ...(clubSeasons.length ? [`<tr class="sum"><td colspan="2">${tr('Total en club')}</td>${cells(sumStats(clubSeasons.map((x) => x.stats)))}</tr>`] : []),
+    ...(ntFilteredSeasons.length ? [`<tr class="sum"><td colspan="2">${tr('Total en sélection')}</td>${cells(sumStats(ntFilteredSeasons.map((x) => x.stats)))}</tr>`] : []),
+    ...(clubSeasons.length && ntFilteredSeasons.length ? [`<tr class="sum"><td colspan="2">${tr('Total combiné (Club + Sélection)')}</td>${cells(sumStats([...clubSeasons.map((x) => x.stats), ...ntFilteredSeasons.map((x) => x.stats)]))}</tr>`] : []),
+  ];
+  const clubTotal = compKey === 'all' && grandRows.length ? `<div class="pt-tw"><table class="pt-table pt-grand">${cols}<tbody>${grandRows.join('')}</tbody></table></div>` : '';
   // Le parcours : toutes les étapes de la sauvegarde si disponibles, sinon les saisons archivées.
   const route = [];
   if (rec?.clubs?.length) {
@@ -12161,7 +12481,14 @@ function renderPantheon(page) {
     }
   }
   const years = (r) => (!r.from ? '' : r.from === r.to ? r.from : `${String(r.from).slice(0, 4)}-${String(r.to).slice(-4)}`);
-  const routeHtml = route.length ? `<div class="pt-route"><h3>${tr('Parcours en club')}</h3><ol>${route.map((r) => `<li>${crestHtml(r.club, ' sc-crest s28')}<span><b>${esc(r.club)}</b>${years(r) ? `<small>${esc(years(r))}</small>` : ''}</span><em>${trn(r.apps, '{n} match', '{n} matchs')} · ${trn(r.goals, '{n} but', '{n} buts')}</em></li>`).join('')}</ol></div>` : '';
+  const ntTotalsAll = sumStats(ntSeasons.map((x) => x.stats));
+  const ntRouteName = (rec?.international?.teamRef && aliases[String(rec.international.teamRef)]) || rec?.international?.name || s.nationalTeam?.name || ntSeasons.at(-1)?.team || p.nationality || null;
+  const ntRouteApps = Math.max(rec?.international?.apps || 0, ntTotalsAll.apps || 0);
+  const ntRouteGoals = Math.max(rec?.international?.goals || 0, ntTotalsAll.goals || 0);
+  const ntRouteAssists = Math.max(rec?.international?.assists || 0, ntTotalsAll.assists || 0);
+  const ntDebutYear = p.history?.debuts?.find((d) => d.kind === 'national_team')?.date?.slice(0, 4) || ntSeasons[0]?.season?.slice(0, 4) || '';
+  const ntYears = ntDebutYear ? `${ntDebutYear}-${String(s.gameDate || ntSeasons.at(-1)?.season || ntDebutYear).slice(0, 4)}` : '';
+  const routeHtml = (route.length || (ntRouteName && ntRouteApps > 0)) ? `<div class="pt-route">${route.length ? `<h3>${tr('Parcours en club')}</h3><ol>${route.map((r) => `<li>${crestHtml(r.club, ' sc-crest s28')}<span><b>${esc(r.club)}</b>${years(r) ? `<small>${esc(years(r))}</small>` : ''}</span><em>${trn(r.apps, '{n} match', '{n} matchs')} · ${trn(r.goals, '{n} but', '{n} buts')}</em></li>`).join('')}</ol>` : ''}${ntRouteName && ntRouteApps > 0 ? `<h3 class="pt-route-nt">${tr('Parcours en sélection')}</h3><ol><li>${crestHtml(ntRouteName, ' sc-crest s28')}<span><b>${esc(ntRouteName)}</b>${ntYears ? `<small>${esc(ntYears)}</small>` : ''}</span><em>${trn(ntRouteApps, '{n} match', '{n} matchs')} · ${trn(ntRouteGoals, '{n} but', '{n} buts')}${ntRouteAssists ? ` · ${trn(ntRouteAssists, '{n} passe D.', '{n} passes D.')}` : ''}</em></li></ol>` : ''}</div>` : '';
   const saveRecHtml = rec && (rec.clubs?.length || rec.international) ? (() => {
     const recHead = `<thead><tr><th>${tr('Équipe')}</th><th class="n">${tr('Matchs')}</th><th class="n">${tr('Buts')}</th><th class="n">${tr('Passes D.')}</th><th class="n">${tr('Note')}</th></tr></thead>`;
     const recCells = (x) => `<td class="n">${x.apps ?? 0}</td><td class="n">${x.goals ?? 0}</td><td class="n">${x.assists ?? 0}</td><td class="n">${ratingChip(x.avgRating)}</td>`;
@@ -12179,12 +12506,23 @@ function renderPantheon(page) {
     return `<div class="pt-grp"><h3><span>${esc(tr('Bilan complet de carrière (sauvegarde)'))}</span></h3><div class="pt-tw"><table class="pt-table">${recHead}<tbody>${clubRows}${ntRow}${combRow}</tbody></table></div></div>`;
   })() : '';
   const statsCard = `<section class="pt-card" id="pt-stats"><h2>${esc(tr('Statistiques de carrière de {name}', { name: p.name }))}</h2>
-    ${byComp.size || saveRecHtml ? `${saveRecHtml}${byComp.size ? `<div class="pt-filters"><div class="pt-filt"><button class="${compKey === 'all' ? 'on' : ''}" data-ptcomp="all">${tr('Tout')}</button>${[...byComp.keys()].map((c) => `<button class="${c === compKey ? 'on' : ''}" data-ptcomp="${esc(c)}">${esc(gzShort(c))}</button>`).join('')}</div>
+    ${byComp.size || saveRecHtml ? `${saveRecHtml}${byComp.size ? `<div class="pt-filters"><div class="pt-filt"><button class="${compKey === 'all' ? 'on' : ''}" data-ptcomp="all">${tr('Tout')}</button>${[...byComp.keys()].map((c) => `<button class="${c === compKey ? 'on' : ''}" data-ptcomp="${esc(c)}">${esc(compLabel(c))}</button>`).join('')}</div>
       <select class="pt-select" id="pt-season" aria-label="${tr('Saison')}"><option value="all">${tr('Toutes les saisons')}</option>${seasonList.map((x) => `<option value="${esc(x)}"${x === seasonKey ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
       ${groups || `<p class="pt-none">${tr('Aucun match')}</p>`}${clubTotal}${routeHtml}` : ''}` : `<p class="pt-none">${tr('Pas encore de match officiel.')}</p>`}</section>`;
 
-  // ----- Les records, à partir des débuts de la sauvegarde et des matchs archivés -----
-  const games = seasons.flatMap((x) => (x.log || []).map((m) => ({ ...m, club: x.club }))).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  // ----- Les records, à partir des débuts de la sauvegarde et des matchs archivés (club + sélection) -----
+  const clubGames = seasons.flatMap((x) => (x.log || []).map((m) => ({ ...m, club: x.club, isNational: false })));
+  const ntGames = ntSeasons.flatMap((ns) => (ns.log || []).map((m) => ({
+    ...m,
+    club: m.team || ns.team || s.nationalTeam?.name || p.nationality || '',
+    competition: m.comp || m.competition,
+    score: m.score || (m.hg != null && m.ag != null ? [m.hg, m.ag] : null),
+    rating: m.rating ?? m.me?.rating,
+    goals: m.goals ?? m.me?.goals ?? 0,
+    assists: m.assists ?? m.me?.assists ?? 0,
+    isNational: true,
+  })));
+  const games = [...clubGames, ...ntGames].sort((a, b) => String(a.date).localeCompare(String(b.date)));
   const opponent = (m) => (m.home === m.club ? (m.away || tr('Inconnu')) : (m.home || tr('Inconnu')));
   const gameLine = (m) => `${m.home || tr('Inconnu')} ${m.score ? `${m.score[0]}-${m.score[1]}` : '–'} ${m.away || tr('Inconnu')} · ${fmtDate(m.date, { day: 'numeric', month: 'short', year: 'numeric' })}`;
   const top = (val) => games.reduce((a, m) => (Number.isFinite(val(m)) && val(m) > (a ? val(a) : -Infinity) ? m : a), null);
@@ -12194,32 +12532,111 @@ function renderPantheon(page) {
   const scopeNote = !trackedStart && seasons.length <= 1 ? ` (${tr('cette saison')})` : '';
   const debutLine = (d) => `${d.team || club} – ${d.opponent || tr('Inconnu')}${d.competition ? ` · ${d.competition}` : ''} · ${d.date}`;
   const firstMatchRec = clubDebut ? [clubDebut.opponent || clubDebut.team || club, tr('Premier match'), debutLine(clubDebut)]
-    : (games[0] ? [opponent(games[0]), tr('Premier match'), gameLine(games[0])] : null);
-  const ntDebutRec = ntDebut ? [ntDebut.opponent || ntDebut.team || p.nationality, tr('Premier match en sélection'), debutLine(ntDebut)] : null;
+    : (clubGames[0] ? [opponent(clubGames[0]), tr('Premier match'), gameLine(clubGames[0])] : null);
+  const firstNtGame = ntGames[0] || null;
+  const ntDebutRec = ntDebut
+    ? [ntDebut.opponent || ntDebut.team || p.nationality, tr('Premier match en sélection'), debutLine(ntDebut)]
+    : (firstNtGame ? [opponent(firstNtGame), tr('Premier match en sélection'), gameLine(firstNtGame)] : null);
   const firstGoal = trackedStart ? games.find((m) => m.goals > 0) : null;
   const bestRated = top((m) => m.rating), mostGoals = top((m) => m.goals);
-  const manOfMatch = s.fixtures.filter((f) => f.played && f.motm?.name === p.name).length;
+  const motmKeys = new Set();
+  for (const g of games) if (g.motm) motmKeys.add(`${g.date}|${g.home}|${g.away}`);
+  for (const f of [...(s.fixtures || []), ...(s.nationalTeam?.fixtures || [])]) {
+    if (f.played && f.motm?.name === p.name) motmKeys.add(`${f.date}|${f.home}|${f.away}`);
+  }
+  const manOfMatch = motmKeys.size;
+  const motmAllSeasons = games.some((g) => g.motm) && (seasons.length > 1 || ntSeasons.length > 1);
   const records = [firstMatchRec, ntDebutRec, firstGoal && [opponent(firstGoal), tr('Premier but'), gameLine(firstGoal)],
     bestRated && [opponent(bestRated), `${tr('Meilleure note')}${scopeNote} · ${sfRating(bestRated.rating)}`, gameLine(bestRated)], mostGoals?.goals > 1 && [opponent(mostGoals), `${tr('Plus de buts en un match')}${scopeNote} · ${mostGoals.goals}`, gameLine(mostGoals)],
-    manOfMatch && [club, `${tr('Homme du match')} × ${manOfMatch}`, esc(tr('saison {season}', { season: s.season || '' }))]].filter(Boolean);
+    manOfMatch && [club, `${tr('Homme du match')} × ${manOfMatch}`, motmAllSeasons ? esc(tr('en carrière')) : esc(tr('saison {season}', { season: s.season || '' }))]].filter(Boolean);
   const recordsCard = records.length ? `<section class="pt-card" id="pt-records"><h2>${tr('Records')}</h2><ul class="pt-pairs">${records.map(([team, t, line]) => `<li>${crestHtml(team, ' sc-crest s32')}<span><b>${esc(t)}</b><small>${esc(line)}</small></span></li>`).join('')}</ul></section>` : '';
 
-  // ----- Le palmarès : chaque titre avec ses saisons, puis les distinctions individuelles -----
+  // ----- Le palmarès : chaque titre avec ses saisons (club + sélection), participations et distinctions individuelles -----
   const titles = {};
-  for (const x of seasons) for (const t of x.trophies || []) (titles[t.competition] ||= []).push(x.season);
+  const addTitle = (comp, label) => {
+    if (!comp) return;
+    const arr = (titles[comp] ||= []);
+    if (label && !arr.includes(label)) arr.push(label);
+  };
+  for (const x of seasons) for (const t of x.trophies || []) addTitle(t.competition, x.season);
+  for (const ns of ntSeasons) for (const t of ns.trophies || []) addTitle(t.competition, t.team ? `${ns.season} (${t.team})` : ns.season);
+  for (const t of s.trophies || []) addTitle(t.competition, t.isNational && t.team ? `${s.season || ''} (${t.team})` : (s.season || ''));
+
+  const partMap = new Map();
+  for (const part of s.nationalTeam?.participations || []) {
+    const k = `${part.competition}|${part.year || part.season || s.season || ''}`;
+    partMap.set(k, part);
+  }
+  for (const ns of ntSeasons) {
+    for (const part of ns.participations || []) {
+      const k = `${part.competition}|${part.year || part.season || ns.season}`;
+      partMap.set(k, part);
+    }
+  }
+  const participations = [...partMap.values()].sort((a, b) => String(b.year || b.season || '').localeCompare(String(a.year || a.season || '')));
+  const STAGE_LABEL = {
+    champion: 'Champion',
+    runner_up: 'Finaliste',
+    third_place: 'Troisième',
+    fourth_place: 'Demi-finales',
+    third_place_match: 'Troisième',
+    final: 'Finaliste',
+    semi_finals: 'Demi-finales',
+    quarter_finals: 'Quarts de finale',
+    round_of_16: 'Huitièmes de finale',
+    group_stage: 'Phase de groupes',
+    qualifiers: 'Éliminatoires',
+  };
+
   const AWARD_LABEL = { bestPlayer: 'Meilleur joueur de la saison', topScorer: 'Meilleur buteur', topAssists: 'Meilleur passeur', bestKeeper: 'Meilleur gardien', xi: 'Équipe type de la saison' };
   const aw = state.awards || {};
   const rounds = {};
   for (const r of aw.rounds || []) (rounds[`${r.competition} ${r.season}`] ||= []).push(r);
-  const potyYears = [...new Set((s.playerOfYear || []).filter((x) => x.podium?.[0]?.id === p.id).map((x) => x.year))].sort();
+  const POTY_AWARDS_ORDER = ['world', 'europe', 'south_america', 'asia'];
+  const POTY_AWARD_LABEL = {
+    world: 'Footballeur de l’année (Monde)',
+    europe: 'Meilleur joueur en Europe',
+    south_america: 'Meilleur joueur d’Amérique du Sud',
+    asia: 'Meilleur joueur d’Asie',
+  };
+  const potyYearsByAward = new Map();
+  const addPotyWin = (awardKey, yr) => {
+    if (!yr) return;
+    const k = POTY_AWARDS_ORDER.includes(awardKey) ? awardKey : 'world';
+    if (!potyYearsByAward.has(k)) potyYearsByAward.set(k, new Set());
+    potyYearsByAward.get(k).add(yr);
+  };
+  for (const w of aw.potyWins || []) addPotyWin(w.award || POTY_AWARDS_ORDER[w.slot], w.year);
+  (s.playerOfYear || []).forEach((x, idx) => {
+    if (x.podium?.[0]?.id !== p.id) return;
+    const slot = Number.isInteger(x.slot) ? x.slot : idx;
+    addPotyWin(x.award || POTY_AWARDS_ORDER[slot] || 'world', x.year);
+  });
+  const potyDistinctions = POTY_AWARDS_ORDER
+    .filter((k) => potyYearsByAward.has(k))
+    .map((k) => [tr(POTY_AWARD_LABEL[k]), [...potyYearsByAward.get(k)].sort((a, b) => a - b).join(', ')]);
+  const seasonAwardEntries = new Map();
+  for (const [season, x] of Object.entries(aw.seasons || {})) {
+    if (x?.competition) seasonAwardEntries.set(`${season}|${x.competition}`, { ...x, season });
+  }
+  for (const [k, x] of Object.entries(aw.byCompetition || {})) {
+    if (x?.competition) seasonAwardEntries.set(k, x);
+  }
   const distinctions = [
-    ...(potyYears.length ? [[tr('Footballeur de l’année'), potyYears.join(', ')]] : []),
-    ...Object.entries(aw.seasons || {}).flatMap(([season, x]) => (x.won || []).map((k) => [tr(AWARD_LABEL[k]), `${x.competition} ${season}`])),
+    ...potyDistinctions,
+    ...[...seasonAwardEntries.values()].flatMap((x) => (x.won || []).map((k) => [tr(AWARD_LABEL[k]), `${compLabel(x.competition)} ${x.season}`])),
     ...Object.entries(rounds).flatMap(([where, rs]) => [
       ...(rs.some((r) => r.inTeam) ? [[tr('Équipe type de la journée'), `${where} : ${rs.filter((r) => r.inTeam).map((r) => roundLabel(r.round)).join(', ')}`]] : []),
       ...(rs.some((r) => r.best) ? [[tr('Joueur de la journée'), `${where} : ${rs.filter((r) => r.best).map((r) => roundLabel(r.round)).join(', ')}`]] : [])])];
   const pair = (t, line) => `<li><i>${sfi('career')}</i><span><b>${esc(t)}</b><small>${esc(line)}</small></span></li>`;
-  const honoursCard = `<section class="pt-card" id="pt-honours"><h2>${tr('Palmarès')}</h2>${Object.keys(titles).length ? `<ul class="pt-pairs">${Object.entries(titles).map(([c, ss]) => pair(c, ss.join(', '))).join('')}</ul>` : `<p class="pt-none pt-center">${tr('Aucun titre pour l’instant.')}</p>`}
+  const partItem = (part) => {
+    const stageStr = part.inProgress ? `${tr(STAGE_LABEL[part.stage] || 'Phase de groupes')} · ${tr('En cours')}` : tr(STAGE_LABEL[part.stage] || 'Phase de groupes');
+    const title = `${part.champion ? '🏆 ' : ''}${compLabel(part.competition)} ${part.year || part.season || ''}`;
+    const line = `${part.team} · ${stageStr} · ${part.apps} ${tr('MJ')} · ${part.goals} ${tr('B')}${part.assists ? ` · ${part.assists} ${tr('PD')}` : ''}${Number.isFinite(part.avgRating) ? ` · ${sfRating(part.avgRating)}` : ''}`;
+    return `<li>${skLogo(part.competition, 32)}<span><b>${esc(title)}</b><small>${esc(line)}</small></span></li>`;
+  };
+  const honoursCard = `<section class="pt-card" id="pt-honours"><h2>${tr('Palmarès')}</h2>${Object.keys(titles).length ? `<ul class="pt-pairs">${Object.entries(titles).map(([c, ss]) => pair(compLabel(c), ss.join(', '))).join('')}</ul>` : `<p class="pt-none pt-center">${tr('Aucun titre pour l’instant.')}</p>`}
+    ${participations.length ? `<h3 class="pt-center">${tr('Participations en sélection')}</h3><ul class="pt-pairs">${participations.map(partItem).join('')}</ul>` : ''}
     ${distinctions.length ? `<h3 class="pt-center">${tr('Distinctions individuelles')}</h3><ul class="pt-pairs">${distinctions.map(([t, line]) => pair(t, line)).join('')}</ul>` : ''}</section>`;
 
   // ----- Les onglets et le pied de page -----

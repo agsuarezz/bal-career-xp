@@ -29,7 +29,7 @@ const { applyFormArrow, formArrowLabelEs } = require('../save/formArrowWrite');
 const { FORM_ARROWS } = require('../save/playerProfile');
 const { acceptTransferInSave, repairClubScheduleInSave, inspectTransferPlan } = require('../save/transferAcceptWrite');
 const {
-  computeXpSummary, lockPlayedMatchModes, setXpMode, queueXpUpgrade, unqueueXpUpgrade, resetXpPending, commitXpPending,
+  computeXpSummary, setXpMode, queueXpUpgrade, unqueueXpUpgrade, resetXpPending, commitXpPending,
   queueSkillAdd, queueSkillRemove, unqueueSkill, resetSkillPending, setSkillCapMode, commitSkillPending,
 } = require('./xpProgression');
 const { analyzeTransferInterest, decorateTransferInterests, getTransferWindowStatus, listAllPlayableClubs } = require('./transferInterest');
@@ -172,7 +172,6 @@ function saveClubAlias({ store, clubRef, name }) {
       delete state.clubAliases[key];
     }
   }
-  state.resolvedCareerRecords = resolveCareerRecords(state);
   store.saveCareer(state);
   return state;
 }
@@ -625,7 +624,8 @@ const { factCheck } = require('../ai/factcheck');
 const { buildScores } = require('./scores');
 const { worldFootball, worldStories, worldDebate, worldDebates, worldBrief, potmSummary, worldTotw } = require('./worldFootball');
 const { processMedia, savedReplaysFacts } = require('./media');
-const { archiveSeason, reconcileSeasonLogsFromCareer, resolveCareerRecords, careerFacts } = require('./seasons');
+const { archiveSeason, careerFacts, seasonOfDate } = require('./seasons');
+const { normalizeNtCompName, ntCompKind } = require('./snapshot');
 const { clubMap, detectTransfers, windowOpen } = require('./mercato');
 const { bindPromise, resolvePromises, openPromises } = require('./promises');
 const { mentionDirectory, findMentions, playerReaction, clubHandle, slugHandle } = require('./mentions');
@@ -674,7 +674,7 @@ const withTone = (settings, state) => ({ ...settings, tone: shiftTone(toneOf(sta
 const { postTexts } = require('./texts/posts');
 const { TOUR_KIND, competitionStories, tourAngle, longViewAngle, debateAngle, coverageOf, coverageProblems } = require('./competitionDesk');
 const { tidyArticle, fixArticle, ruleFlags, flagsProblem, paperProblems } = require('./paperRules');
-const { isNationalTeam, realTeam, matchesOf, compAccount, competitionPosts, previewPosts, competitionAccountsFacts, isCompetitionHandle, fakeLogos, competitionAccountsRev } = require('./competitions');
+const { isNationalTeam, realTeam, matchesOf, compAccount, compName, competitionPosts, previewPosts, competitionAccountsFacts, isCompetitionHandle, fakeLogos, competitionAccountsRev } = require('./competitions');
 
 const newId = () => crypto.randomBytes(6).toString('hex');
 const slug = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -1087,6 +1087,10 @@ function refreshEmblems({ state, career, settings, store }) {
   for (const c of career.player?.careerRecords?.clubs || []) {
     if (c.clubRef) aliasRefs.set(String(c.clubRef), c.name || state.clubAliases?.[String(c.clubRef)] || null);
   }
+  const intlRec = career.player?.careerRecords?.international;
+  if (intlRec?.teamRef) {
+    aliasRefs.set(String(intlRec.teamRef), intlRec.name || career.nationalTeam?.name || state.clubAliases?.[String(intlRec.teamRef)] || null);
+  }
   for (const [k, v] of Object.entries(state.clubAliases || {})) {
     if (v) aliasRefs.set(String(k), v);
   }
@@ -1239,42 +1243,20 @@ function loadState(store) {
   }
   if (state.snapshot) {
     const hasAnyEmblem = Object.values(state.clubPages || {}).some((p) => p?.emblem);
-    const activeSeason = state.snapshot?.season;
-    const hasMissingMotm = Object.entries(state.seasons || {}).some(
-      ([k, sec]) => (!activeSeason || k.startsWith(`${activeSeason}|`) || sec?.season === activeSeason)
-        && (sec?.log || []).some((m) => m && m.motm === undefined),
-    );
-    const hasMissingTactics = (state.transferInterest?.clubs || []).some((c) => c && !c.tactics)
-      || (state.mercadoAgentes?.shortlist || []).some((c) => c && !c.tactics);
-    if (!hasAnyEmblem || hasMissingMotm || hasMissingTactics) {
+    if (!hasAnyEmblem) {
       try {
         const settings = store.getSettings?.();
         if (settings?.savePath && fs.existsSync(settings.savePath)) {
           const career = readSave(settings.savePath);
-          if (!hasAnyEmblem) refreshEmblems({ state, career, settings, store });
-          const repaired = reconcileSeasonLogsFromCareer(state, career, state.snapshot);
-          if (repaired > 0) {
-            try { challenges.syncChallenges(state, state.snapshot, settings, { dataDir: store?.dir || null }); } catch { /* opcional */ }
-          }
+          refreshEmblems({ state, career, settings, store });
           if (state.transferInterest) {
-            state.transferInterest = decorateTransferInterests(state.transferInterest, state, career.teams);
+            state.transferInterest = decorateTransferInterests(state.transferInterest, state);
           }
-          if (Array.isArray(state.mercadoAgentes?.shortlist) && career?.teams) {
-            for (const c of state.mercadoAgentes.shortlist) {
-              if (c && !c.tactics && c.clubRef != null) {
-                c.tactics = career.teams.get(Number(c.clubRef))?.tactics || null;
-              }
-            }
-          }
-          lockPlayedMatchModes(state);
           store.saveCareer(state);
         }
       } catch { /* sauvegarde ou jeu indisponible au chargement : réessayé à la prochaine synchro */ }
-    } else if (lockPlayedMatchModes(state) > 0) {
-      store.saveCareer(state);
     }
   }
-  state.resolvedCareerRecords = resolveCareerRecords(state);
   return state;
 }
 
@@ -1835,9 +1817,13 @@ function worldPaperPlan(desk, press, kind, n, angles, showName = 'Le Débrief') 
   // Le footballeur de l'année, la récompense du jeu (lue dans la sauvegarde) : l'article des récompenses commence par lui
   // et l'édition fait sa une avec, sauf quand son joueur fait l'actualité.
   const poty = angles.world.awards?.player_of_the_year;
+  const potyTitle = poty?.award === 'europe' ? 'UEFA Best Player in Europe'
+    : poty?.award === 'south_america' ? 'South American Footballer of the Year'
+    : poty?.award === 'asia' ? 'Asian Footballer of the Year'
+    : 'World Footballer of the Year / Ballon d’Or';
   const monthPart = potm ? `the players of the month of ${potm.month} (FACTS.world_football.awards.player_of_the_month): the overall winner first, then the winner of each league, each with his club, matches, goals, assists and average rating` : '';
   const awards = poty || potm ? [{ author: w(1), kind: AWARDS_KIND, focus: 'awards', ...(poty ? { lead: 'the player of the year, his club and his points' } : {}),
-    subject: poty ? `the game's player of the year ${poty.year} (« footballeur de l'année », FACTS.world_football.awards.player_of_the_year): the winner, his club and his points, then the rest of the podium with their points${poty.previous ? `, and the previous winner (${poty.previous.year})` : ''}${potm ? `; then ${monthPart}` : ''}` : monthPart }] : [];
+    subject: poty ? `${potyTitle} ${poty.year} (FACTS.world_football.awards.player_of_the_year): the winner, his club and his points, then the rest of the podium with their points${poty.previous ? `, and the previous winner (${poty.previous.year})` : ''}${potm ? `; then ${monthPart}` : ''}` : monthPart }] : [];
   // L'actualité d'abord, mais l'édito sur la vie d'un championnat a toujours sa place (son choix, 2027-01-01 : « ce type
   // d'article qui raconte la vie des championnats, un peu plus souvent ») ; les chiffres ou le consultant prennent ce qui reste.
   // Le football mondial : deux « tour des terrains » au plus (avant : jusqu'à cinq, des scores partout), les autres
@@ -2216,6 +2202,99 @@ function playerDb(career, settings, log) {
 }
 const playerNames = (career, settings, log) => playerDb(career, settings, log)?.names || null;
 
+function syncCompetitionAwards(state, career, snapshot, nameOf) {
+  const out = { round: null, season: null, extraSeasons: [] };
+  const playerId = career.player?.id;
+  if (!playerId) return out;
+  const matches = career.matches || [];
+  if (snapshot.league?.id != null) {
+    const res = awardsNews(state, {
+      matches: competitionMatches(matches, snapshot.league.id),
+      season: snapshot.season,
+      competition: snapshot.league.name,
+      playerId,
+      nameOf,
+      isMainLeague: true,
+      isNational: false,
+    });
+    out.round = res.round;
+    out.season = res.season;
+  }
+
+  // Club cups & continental club competitions (finished competitions where club participated).
+  const clubRef = snapshot.club?.ref;
+  if (clubRef != null) {
+    const clubComps = new Map();
+    const myClubCompNames = new Set();
+    for (const m of matches) {
+      if (m.competitionId === snapshot.league?.id) continue;
+      const base = Number(m.competitionId) & 0x3FF;
+      if ([56, 57, 58, 105, 106, 107, 108].includes(base)) continue;
+      const cName = compName(m.competitionId, m.competition);
+      if (!cName || /friendly|amistoso|amical|training|entrenamiento|homenaje|pre-season/i.test(cName)) continue;
+      if (ntCompKind(m.competitionId, normalizeNtCompName(m.competitionId, m.competition)) !== 'tournament' || [34, 35, 41, 42, 43, 44, 45, 46, 104].includes(base)) {
+        // Skip NT qualifiers/friendlies/tournaments from club cup loop.
+        if (base >= 34 && base <= 46 || base === 104) continue;
+      }
+      if (!clubComps.has(cName)) clubComps.set(cName, []);
+      clubComps.get(cName).push(m);
+      if (m.home.ref === clubRef || m.away.ref === clubRef) myClubCompNames.add(cName);
+    }
+    for (const cName of myClubCompNames) {
+      const all = clubComps.get(cName) || [];
+      if (all.length < 3 || !all.every((m) => m.played)) continue;
+      const res = awardsNews(state, {
+        matches: all,
+        season: snapshot.season,
+        competition: cName,
+        playerId,
+        nameOf,
+        isMainLeague: false,
+        isNational: false,
+      });
+      if (res.season) out.extraSeasons.push(res.season);
+    }
+  }
+
+  // National team tournaments (World Cup, EURO, Copa América, Asian Cup, AFCON, etc.).
+  const nt = snapshot.nationalTeam;
+  if (nt?.ref != null) {
+    const ntByComp = new Map();
+    const myNtComps = new Set();
+    const playedInComp = new Set();
+    for (const m of matches) {
+      const norm = normalizeNtCompName(m.competitionId, m.competition);
+      if (ntCompKind(m.competitionId, norm) !== 'tournament') continue;
+      if (!ntByComp.has(norm)) ntByComp.set(norm, []);
+      ntByComp.get(norm).push(m);
+      if (m.home.ref === nt.ref || m.away.ref === nt.ref) {
+        myNtComps.add(norm);
+        if (m.played && [...(m.homeLineup || []), ...(m.awayLineup || [])].some((e) => e.playerId === playerId)) {
+          playedInComp.add(norm);
+        }
+      }
+    }
+    for (const norm of myNtComps) {
+      if (!nt.inSquad && !playedInComp.has(norm)) continue;
+      const all = ntByComp.get(norm) || [];
+      if (all.length < 3 || !all.every((m) => m.played)) continue;
+      const endDate = all.map((m) => m.date).filter(Boolean).sort().at(-1) || snapshot.gameDate;
+      const tSeason = seasonOfDate(endDate, snapshot.season) || snapshot.season;
+      const res = awardsNews(state, {
+        matches: all,
+        season: tSeason,
+        competition: norm,
+        playerId,
+        nameOf,
+        isMainLeague: false,
+        isNational: true,
+      });
+      if (res.season) out.extraSeasons.push(res.season);
+    }
+  }
+  return out;
+}
+
 async function sync({ store, settings, log, progress }) {
   const steps = [['Lectura de la partida', 0], ['Análisis de mercado (IA)', 700]];
   const t = tracker(progress, 'Sincronización', steps);
@@ -2261,8 +2340,6 @@ async function syncLiteInner({ store, settings, log = () => {}, t }) {
   state.snapshot = snapshot;
   state.syncedSnapshot = snapshot;
   archiveSeason(state, snapshot);
-  reconcileSeasonLogsFromCareer(state, career, snapshot);
-  lockPlayedMatchModes(state);
 
   const kfSync = keyFixtures.syncKeyFixtures(state, snapshot, {
     careerMatches: career.matches || [],
@@ -2285,21 +2362,16 @@ async function syncLiteInner({ store, settings, log = () => {}, t }) {
     db,
   });
 
-  // Premios de liga calculados localmente sobre las notas del save (0 llamadas IA, instantáneo) para Panthéon.
-  if (snapshot.league?.id != null) {
-    try {
-      const nameOf = (id) => (id === career.player.id ? career.player.name : (names?.has(id) ? prettyName(names.get(id)) : null));
-      const awards = awardsNews(state, {
-        matches: competitionMatches(career.matches, snapshot.league.id),
-        season: snapshot.season,
-        competition: snapshot.league.name,
-        playerId: career.player.id,
-        nameOf,
-      });
-      if (awards.round) log(`Premios: ${awards.round.player_of_the_round ? 'MVP' : 'once ideal'} de la jornada ${awards.round.round}.`);
-      if (awards.season?.won?.length) log(`Premios de temporada: ${awards.season.won.join(', ')}.`);
-    } catch { /* opcional */ }
-  }
+  // Premios de liga y torneos (club + selección) calculados localmente sobre las notas del save (0 llamadas IA) para Panthéon.
+  try {
+    const nameOf = (id) => (id === career.player.id ? career.player.name : (names?.has(id) ? prettyName(names.get(id)) : null));
+    const awards = syncCompetitionAwards(state, career, snapshot, nameOf);
+    if (awards.round) log(`Premios: ${awards.round.player_of_the_round ? 'MVP' : 'once ideal'} de la jornada ${awards.round.round}.`);
+    if (awards.season?.won?.length) log(`Premios de temporada: ${awards.season.won.join(', ')}.`);
+    for (const extra of awards.extraSeasons || []) {
+      if (extra.won?.length) log(`Premios (${extra.competition}): ${extra.won.join(', ')}.`);
+    }
+  } catch { /* opcional */ }
 
   if (changes.progress?.length) {
     state.progressLog = [
@@ -2356,7 +2428,7 @@ async function syncLiteInner({ store, settings, log = () => {}, t }) {
     onProgress: t.ai,
     log,
   });
-  state.transferInterest = decorateTransferInterests(interests, state, career.teams);
+  state.transferInterest = decorateTransferInterests(interests, state);
   clock.lap('mercado (IA)');
 
   state.lastSync = {
@@ -2367,7 +2439,6 @@ async function syncLiteInner({ store, settings, log = () => {}, t }) {
     gameDate: snapshot.gameDate,
     durations: clock.summary(),
   };
-  state.resolvedCareerRecords = resolveCareerRecords(state);
   store.saveCareer(state);
   const srcLabel = interests.source === 'ai' ? 'IA' : interests.source === 'ai+fallback' ? 'IA + respaldo' : 'estimación automática';
   log(`Mercado listo: ${interests.clubs.length} clubes (${srcLabel}).`);
@@ -2504,8 +2575,6 @@ async function syncInner({ store, settings, log, t }) {
   state.snapshot = snapshot;
   const seasonsBefore = Object.values(state.seasons || {}).map((s) => ({ club: s.club, stats: { ...s.stats } }));
   const seasonNews = archiveSeason(state, snapshot);
-  reconcileSeasonLogsFromCareer(state, career, snapshot);
-  lockPlayedMatchModes(state);
   noteSeasonStart(state, snapshot);
   // Bilan de saison : le championnat vient de se terminer.
   let seasonReview = null;
@@ -2517,15 +2586,18 @@ async function syncInner({ store, settings, log, t }) {
   // Panthéon : un chapitre de sa biographie seulement si la carrière a un événement (premier match ou premier but au
   // club, transfert, prolongation, trophée, palier, fin de saison ; ses débuts pour la toute première page).
   const chapterEvents = pantheonEvents({ state, before: seasonsBefore, snapshot, changes, seasonNews, seasonReview });
-  // Récompenses de son championnat sur les notes du jeu : l'équipe type de la journée (s'il y est), les trophées de la
-  // saison finie ; les comptes officiels les publient, l'édition et le Panthéon les racontent.
-  const awards = snapshot.league?.id != null
-    ? awardsNews(state, { matches: competitionMatches(career.matches, snapshot.league.id), season: snapshot.season, competition: snapshot.league.name, playerId: career.player.id, nameOf })
-    : { round: null, season: null };
+  // Récompenses de son championnat et des tournois (club + sélection) sur les notes du jeu :
+  const awards = syncCompetitionAwards(state, career, snapshot, nameOf);
   if (awards.round) log(`Récompenses : ${awards.round.player_of_the_round ? 'joueur' : 'dans l’équipe type'} de la ${awards.round.round}e journée.`);
   if (awards.season?.won.length) {
     log(`Récompenses de la saison : ${awards.season.won.join(', ')}.`);
     chapterEvents.push({ kind: 'season_awards', competition: awards.season.competition, awards: awards.season.won });
+  }
+  for (const extra of awards.extraSeasons || []) {
+    if (extra.won?.length) {
+      log(`Récompenses (${extra.competition}) : ${extra.won.join(', ')}.`);
+      chapterEvents.push({ kind: 'season_awards', competition: extra.competition, awards: extra.won });
+    }
   }
   // Nouveau club, nouveau journal local (et son journaliste) ; le chroniqueur national reste.
   // Les anciens journaux n'ont pas de club noté : celui du premier club suivi par LifeLegend.
@@ -4732,24 +4804,7 @@ function getTransferInterests({ store }) {
   const state = store.activeCareer();
   if (!state || !state.snapshot) return null;
   if (!state.transferInterest) return null;
-  const needsTactics = (state.transferInterest.clubs || []).some((c) => c && !c.tactics)
-    || (state.transferInterest.saveOffers || []).some((o) => o && !o.tactics)
-    || (state.transferInterest.saveInterests || []).some((it) => it && !it.tactics);
-  let careerTeams = null;
-  if (needsTactics) {
-    try {
-      const settings = store.getSettings?.();
-      if (settings?.savePath && fs.existsSync(settings.savePath)) {
-        careerTeams = readSave(settings.savePath).teams;
-      }
-    } catch { /* opcional */ }
-  }
-  const decorated = decorateTransferInterests(state.transferInterest, state, careerTeams);
-  if (careerTeams) {
-    state.transferInterest = decorated;
-    store.saveCareer(state);
-  }
-  return decorated;
+  return decorateTransferInterests(state.transferInterest, state);
 }
 
 function setTransferMode({ store, mode }) {
@@ -4809,7 +4864,7 @@ async function refreshTransferInterests({ store, settings, progress }) {
       completeFn: completeRaw,
       onProgress: t.ai,
     });
-    state.transferInterest = decorateTransferInterests(interests, state, career.teams);
+    state.transferInterest = decorateTransferInterests(interests, state);
     store.saveCareer(state);
     ok = true;
     return { state, interests: state.transferInterest };
@@ -4879,8 +4934,6 @@ function acceptTransferInterest({ store, settings, clubRef, mode = 'auto', offer
       state.snapshot = updatedSnapshot;
       state.syncedSnapshot = updatedSnapshot;
       archiveSeason(state, updatedSnapshot);
-      reconcileSeasonLogsFromCareer(state, updatedCareer, updatedSnapshot);
-      lockPlayedMatchModes(state);
       try { refreshEmblems({ state, career: updatedCareer, settings, store }); } catch { /* opcional */ }
     } catch { /* si falla la relectura, al menos guardamos el resultado del fichaje */ }
   }
@@ -4901,7 +4954,6 @@ function acceptTransferInterest({ store, settings, clubRef, mode = 'auto', offer
       : c
   ));
   state.transferInterest = decorateTransferInterests(state.transferInterest, state);
-  state.resolvedCareerRecords = resolveCareerRecords(state);
   store.saveCareer(state);
   return { state, interests: state.transferInterest, result };
 }
@@ -4927,8 +4979,6 @@ function repairTransferSchedule({ store, settings }) {
       state.snapshot = updatedSnapshot;
       state.syncedSnapshot = updatedSnapshot;
       archiveSeason(state, updatedSnapshot);
-      reconcileSeasonLogsFromCareer(state, updatedCareer, updatedSnapshot);
-      lockPlayedMatchModes(state);
       keyFixtures.syncKeyFixtures(state, updatedSnapshot, {
         careerMatches: updatedCareer.matches || [],
         dataDir: store?.dir || null,
@@ -4937,7 +4987,6 @@ function repairTransferSchedule({ store, settings }) {
         dataDir: store?.dir || null,
       });
       try { refreshEmblems({ state, career: updatedCareer, settings, store }); } catch { /* opcional */ }
-      state.resolvedCareerRecords = resolveCareerRecords(state);
       store.saveCareer(state);
     } catch { /* non-fatal if snapshot refresh fails */ }
   }
@@ -5916,8 +5965,6 @@ function applyMercadoOfferDecision(ctx, payloadArg) {
       state.syncedSnapshot = updatedSnapshot;
       if (saveResult.mode === 'direct_transfer') {
         archiveSeason(state, updatedSnapshot);
-        reconcileSeasonLogsFromCareer(state, updatedCareer, updatedSnapshot);
-        lockPlayedMatchModes(state);
         try { refreshEmblems({ state, career: updatedCareer, settings: stg, store }); } catch { /* opcional */ }
         try {
           keyFixtures.syncKeyFixtures(state, updatedSnapshot, {
@@ -5944,12 +5991,11 @@ function applyMercadoOfferDecision(ctx, payloadArg) {
             ? { ...c, accepted: true, acceptedAt: at }
             : c
         ));
-        state.transferInterest = decorateTransferInterests(state.transferInterest, state, updatedCareer.teams);
+        state.transferInterest = decorateTransferInterests(state.transferInterest, state);
       }
     } catch { /* no fatídico: la escritura del guardado ya pasó la verificación */ }
   }
 
-  state.resolvedCareerRecords = resolveCareerRecords(state);
   store.saveCareer(state);
   return { state, decision, saveResult, ...getMercadoAgentes({ store, settings: stg }) };
 }

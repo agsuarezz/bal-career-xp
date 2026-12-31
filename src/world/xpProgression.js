@@ -99,6 +99,7 @@ const XP_MODES = {
   },
 };
 const XP_MODE_LIST = [XP_MODES.realista, XP_MODES.normal, XP_MODES.arcade];
+const MODE_IDS = ['realista', 'normal', 'arcade'];
 const DEFAULT_XP_MODE = 'normal';
 const modeOf = (mode) => XP_MODES[mode] || XP_MODES[DEFAULT_XP_MODE];
 
@@ -242,6 +243,8 @@ function collectPlayedMatches(state) {
       goals: Math.max(Number(m.goals || 0), Number(prev?.goals || 0)),
       assists: Math.max(Number(m.assists || 0), Number(prev?.assists || 0)),
       motm: Boolean(m.motm || prev?.motm),
+      isNational: Boolean(m.isNational ?? prev?.isNational),
+      team: m.team || prev?.team || '',
       keyMultiplier,
       keyReasons,
     };
@@ -250,6 +253,30 @@ function collectPlayedMatches(state) {
 
   for (const season of Object.values(state?.seasons || {})) {
     for (const m of season?.log || []) put(m);
+  }
+
+  for (const ns of Object.values(state?.nationalSeasons || {})) {
+    const ntTeam = ns?.team || state?.snapshot?.nationalTeam?.name || 'Selección';
+    for (const m of ns?.log || []) {
+      const me = m?.me || m;
+      if (!m?.date || !me || (!(Number(me.minutes) > 0) && !me.starter && !Number.isFinite(Number(me.rating)))) continue;
+      const score = m.score ?? (Number.isFinite(Number(m.hg)) && Number.isFinite(Number(m.ag)) ? `${m.hg}-${m.ag}` : null);
+      put({
+        date: m.date,
+        competition: m.comp || m.competition || ntTeam,
+        home: m.home,
+        away: m.away,
+        score,
+        minutes: me.minutes,
+        starter: me.starter,
+        rating: me.rating,
+        goals: me.goals,
+        assists: me.assists,
+        motm: Boolean(m.motm === true || (meName && m.motm?.name === meName)),
+        isNational: true,
+        team: m.team || ntTeam,
+      });
+    }
   }
 
   for (const f of state?.snapshot?.fixtures || []) {
@@ -283,6 +310,8 @@ function collectPlayedMatches(state) {
       goals: f.me.goals,
       assists: f.me.assists,
       motm: Boolean(meName && f.motm?.name === meName),
+      isNational: true,
+      team: state.snapshot.nationalTeam?.name || '',
     });
   }
 
@@ -290,26 +319,9 @@ function collectPlayedMatches(state) {
 }
 
 function ensureXpState(state) {
-  state.xpProgress ||= {
-    mode: DEFAULT_XP_MODE,
-    spent: 0,
-    pending: [],
-    pendingSkills: [],
-    allowOverCap: false,
-    history: [],
-    matchModes: {},
-    modeAdjustment: 0,
-    challengeBonuses: {},
-    challengePenalties: {},
-    agentBonuses: {},
-    agentPenalties: {},
-  };
+  state.xpProgress ||= { mode: DEFAULT_XP_MODE, spent: 0, pending: [], pendingSkills: [], allowOverCap: false, history: [], challengeBonuses: {}, challengePenalties: {}, agentBonuses: {}, agentPenalties: {} };
   if (!XP_MODES[state.xpProgress.mode]) state.xpProgress.mode = DEFAULT_XP_MODE;
   if (!Number.isFinite(Number(state.xpProgress.spent))) state.xpProgress.spent = 0;
-  if (!Number.isFinite(Number(state.xpProgress.modeAdjustment))) state.xpProgress.modeAdjustment = 0;
-  if (!state.xpProgress.matchModes || typeof state.xpProgress.matchModes !== 'object' || Array.isArray(state.xpProgress.matchModes)) {
-    state.xpProgress.matchModes = {};
-  }
   if (!Array.isArray(state.xpProgress.pending)) state.xpProgress.pending = [];
   if (!Array.isArray(state.xpProgress.pendingSkills)) state.xpProgress.pendingSkills = [];
   if (typeof state.xpProgress.allowOverCap !== 'boolean') state.xpProgress.allowOverCap = false;
@@ -329,53 +341,6 @@ function ensureXpState(state) {
   return state.xpProgress;
 }
 
-/**
- * Pin any played matches that do not yet have a recorded mode to the current
- * (or supplied) progression mode so future mode switches never rewrite past XP.
- */
-function lockPlayedMatchModes(state, modeOverride = null) {
-  const xp = ensureXpState(state);
-  const targetMode = XP_MODES[modeOverride] ? modeOverride : xp.mode;
-  let locked = 0;
-  for (const m of collectPlayedMatches(state)) {
-    if (!m?.key) continue;
-    if (!XP_MODES[xp.matchModes[m.key]]) {
-      xp.matchModes[m.key] = targetMode;
-      locked++;
-    }
-  }
-  return locked;
-}
-
-function computeEarnedSummary(state, xp) {
-  const matchModes = xp.matchModes || {};
-  const matches = collectPlayedMatches(state).map((m) => {
-    const mMode = XP_MODES[matchModes[m.key]] ? matchModes[m.key] : xp.mode;
-    return { ...m, xpMode: mMode, xp: matchXp(m, mMode, m.keyMultiplier) };
-  });
-  const matchEarned = matches.reduce((sum, m) => sum + m.xp.total, 0);
-  const { bonuses: challengeBonusXp, penalties: challengePenaltyXp, net: challengeNetXp } = computeChallengeXpDelta(xp);
-  const { bonuses: agentBonusXp, penalties: agentPenaltyXp, net: agentNetXp } = computeAgentXpDelta(xp);
-  const modeAdjustmentRaw = Number(xp.modeAdjustment) || 0;
-  const rawEarnedUnrounded = matchEarned + challengeNetXp + agentNetXp + modeAdjustmentRaw;
-  const earned = Math.max(0, Math.round(rawEarnedUnrounded));
-  const modeAdjustment = Math.round(modeAdjustmentRaw);
-  return {
-    matches,
-    matchEarned,
-    challengeBonusXp,
-    challengePenaltyXp,
-    challengeNetXp,
-    agentBonusXp,
-    agentPenaltyXp,
-    agentNetXp,
-    modeAdjustment,
-    modeAdjustmentRaw,
-    rawEarnedUnrounded,
-    earned,
-  };
-}
-
 function computeChallengeXpDelta(xp) {
   const bonuses = Object.values(xp?.challengeBonuses || {}).reduce((s, b) => s + Math.max(0, Number(b?.xp) || 0), 0);
   const penalties = Object.values(xp?.challengePenalties || {}).reduce((s, p) => s + Math.max(0, Number(p?.xp) || 0), 0);
@@ -386,6 +351,161 @@ function computeAgentXpDelta(xp) {
   const bonuses = Object.values(xp?.agentBonuses || {}).reduce((s, b) => s + Math.max(0, Number(b?.xp) || 0), 0);
   const penalties = Object.values(xp?.agentPenalties || {}).reduce((s, p) => s + Math.max(0, Number(p?.xp) || 0), 0);
   return { bonuses, penalties, net: bonuses - penalties };
+}
+
+function emptySpentMap() {
+  return { realista: 0, normal: 0, arcade: 0 };
+}
+
+function computeEarnedByMode(state, xp) {
+  const matches = collectPlayedMatches(state);
+  const { net: challengeNetXp } = computeChallengeXpDelta(xp);
+  const { net: agentNetXp } = computeAgentXpDelta(xp);
+  const byMode = {};
+  for (const m of MODE_IDS) {
+    const matchEarned = matches.reduce((sum, item) => sum + matchXp(item, m, item.keyMultiplier).total, 0);
+    byMode[m] = Math.max(0, matchEarned + challengeNetXp + agentNetXp);
+  }
+  return { byMode, matches };
+}
+
+function sumHistoryByMode(xp, mode) {
+  let sum = Number(xp?.legacySpentByMode?.[mode]) || 0;
+  for (const h of xp?.history || []) {
+    const v = Number(h?.costsByMode?.[mode]);
+    sum += Number.isFinite(v) ? v : (Number(h?.cost) || 0);
+  }
+  return Math.max(0, Math.round(sum));
+}
+
+function clampCostsToEarned(xp, earnedByMode) {
+  for (const m of MODE_IDS) {
+    let diff = sumHistoryByMode(xp, m) - (Number(earnedByMode[m]) || 0);
+    if (diff <= 0) continue;
+    const sorted = [...(xp.history || [])].sort(
+      (a, b) => (Number(b?.costsByMode?.[m]) || 0) - (Number(a?.costsByMode?.[m]) || 0)
+    );
+    for (const h of sorted) {
+      if (diff <= 0) break;
+      const cur = Number(h?.costsByMode?.[m]) || 0;
+      if (cur <= 0) continue;
+      const take = Math.min(cur, diff);
+      h.costsByMode[m] = cur - take;
+      diff -= take;
+    }
+    if (diff > 0 && xp.legacySpentByMode) {
+      const curLeg = Number(xp.legacySpentByMode[m]) || 0;
+      const take = Math.min(curLeg, diff);
+      xp.legacySpentByMode[m] = curLeg - take;
+    }
+  }
+}
+
+// Garantiza que cada gasto guardado tenga su equivalente en los 3 modos y actualiza xp.spent al modo activo.
+function syncSpentLedger(state, xp, precomputedEarned = null) {
+  const needsInit = !xp.legacySpentByMode
+    || typeof xp.legacySpentByMode !== 'object'
+    || (xp.history || []).some((h) => !h?.costsByMode || typeof h.costsByMode !== 'object');
+  if (!needsInit) {
+    for (const h of xp.history || []) {
+      if (h?.costsByMode && Number.isFinite(Number(h.costsByMode[xp.mode]))) {
+        h.cost = Number(h.costsByMode[xp.mode]);
+      }
+    }
+    xp.spent = sumHistoryByMode(xp, xp.mode);
+    return precomputedEarned || computeEarnedByMode(state, xp).byMode;
+  }
+
+  const earned = precomputedEarned || computeEarnedByMode(state, xp).byMode;
+  const rawSpent = Math.max(0, Number(xp.spent) || 0);
+  const rawHistorySum = (xp.history || []).reduce((s, h) => s + Math.max(0, Number(h?.cost) || 0), 0);
+
+  // Detecta el modo origen más ajustado si un gasto heredado de Arcade supera lo ganado en el modo actual.
+  let sourceMode = xp.mode;
+  if (rawSpent > (earned[sourceMode] || 0)) {
+    const fitting = MODE_IDS.filter((m) => rawSpent <= (earned[m] || 0));
+    sourceMode = fitting.length
+      ? fitting.sort((a, b) => earned[a] - earned[b])[0]
+      : [...MODE_IDS].sort((a, b) => earned[b] - earned[a])[0];
+  }
+  const srcEarned = Number(earned[sourceMode]) || 0;
+  const denom = rawSpent > srcEarned && rawSpent > 0 ? rawSpent : Math.max(1, srcEarned);
+  const scaleFromSource = (val, targetMode) => {
+    const v = Math.max(0, Number(val) || 0);
+    if (v === 0) return 0;
+    if (targetMode === sourceMode) {
+      return rawSpent > srcEarned && rawSpent > 0 ? Math.round(v * (srcEarned / rawSpent)) : v;
+    }
+    if (srcEarned <= 0) return v;
+    const baseVal = rawSpent > srcEarned && rawSpent > 0 ? v * (srcEarned / rawSpent) : v;
+    return Math.max(0, Math.round(baseVal * ((earned[targetMode] || 0) / Math.max(1, srcEarned))));
+  };
+
+  if (!xp.legacySpentByMode || typeof xp.legacySpentByMode !== 'object') {
+    const extraLegacy = Math.max(0, rawSpent - rawHistorySum);
+    xp.legacySpentByMode = emptySpentMap();
+    for (const m of MODE_IDS) xp.legacySpentByMode[m] = scaleFromSource(extraLegacy, m);
+  }
+  for (const h of xp.history || []) {
+    if (!h || typeof h !== 'object') continue;
+    const baseCost = Math.max(0, Number(h.baseCost ?? h.cost) || 0);
+    if (h.baseCost == null) h.baseCost = baseCost;
+    if (!h.mode || !XP_MODES[h.mode]) h.mode = sourceMode;
+    if (!h.costsByMode || typeof h.costsByMode !== 'object') {
+      h.costsByMode = {};
+      for (const m of MODE_IDS) h.costsByMode[m] = scaleFromSource(baseCost, m);
+    }
+  }
+  clampCostsToEarned(xp, earned);
+  for (const h of xp.history || []) {
+    if (h?.costsByMode && Number.isFinite(Number(h.costsByMode[xp.mode]))) {
+      h.cost = Number(h.costsByMode[xp.mode]);
+    }
+  }
+  xp.spent = sumHistoryByMode(xp, xp.mode);
+  return earned;
+}
+
+function recordHistorySpend(state, xp, entry) {
+  const earned = syncSpentLedger(state, xp);
+  const totalCost = Math.max(0, Number(entry?.cost) || 0);
+  const curMode = xp.mode;
+  const remBefore = {};
+  for (const m of MODE_IDS) {
+    remBefore[m] = Math.max(0, (earned[m] || 0) - sumHistoryByMode(xp, m));
+  }
+  const remCur = remBefore[curMode] || 0;
+  const costsByMode = {};
+  for (const m of MODE_IDS) {
+    if (m === curMode) {
+      costsByMode[m] = totalCost;
+    } else if (totalCost === 0) {
+      costsByMode[m] = 0;
+    } else if (remCur > 0) {
+      costsByMode[m] = Math.min(remBefore[m], Math.max(0, Math.round(totalCost * (remBefore[m] / remCur))));
+    } else if ((earned[curMode] || 0) > 0) {
+      costsByMode[m] = Math.max(0, Math.round(totalCost * ((earned[m] || 0) / earned[curMode])));
+    } else {
+      costsByMode[m] = totalCost;
+    }
+  }
+
+  xp.history.push({
+    ...entry,
+    mode: curMode,
+    baseCost: totalCost,
+    cost: totalCost,
+    costsByMode,
+  });
+  while (xp.history.length > 50) {
+    const evicted = xp.history.shift();
+    xp.legacySpentByMode ||= emptySpentMap();
+    for (const m of MODE_IDS) {
+      const v = Number(evicted?.costsByMode?.[m]);
+      xp.legacySpentByMode[m] = (Number(xp.legacySpentByMode[m]) || 0) + (Number.isFinite(v) ? v : (Number(evicted?.cost) || 0));
+    }
+  }
+  xp.spent = sumHistoryByMode(xp, curMode);
 }
 
 function ownedSkillsOf(state) {
@@ -447,18 +567,12 @@ function computeXpSummary(state) {
   const prof = state?.snapshot?.player?.profile;
   const baseAbilities = { ...(prof?.abilities || {}) };
   const position = prof?.position || 'AC';
-  const {
-    matches,
-    matchEarned,
-    challengeBonusXp,
-    challengePenaltyXp,
-    challengeNetXp,
-    agentBonusXp,
-    agentPenaltyXp,
-    agentNetXp,
-    modeAdjustment,
-    earned,
-  } = computeEarnedSummary(state, xp);
+  const matches = collectPlayedMatches(state).map((m) => ({ ...m, xp: matchXp(m, mode, m.keyMultiplier) }));
+  const matchEarned = matches.reduce((sum, m) => sum + m.xp.total, 0);
+  const { bonuses: challengeBonusXp, penalties: challengePenaltyXp, net: challengeNetXp } = computeChallengeXpDelta(xp);
+  const { bonuses: agentBonusXp, penalties: agentPenaltyXp, net: agentNetXp } = computeAgentXpDelta(xp);
+  const earned = Math.max(0, matchEarned + challengeNetXp + agentNetXp);
+  syncSpentLedger(state, xp);
   const nextSnap = state?.snapshot?.next;
   const nextKey = nextSnap?.date ? `${nextSnap.date}|${nextSnap.home || ''}|${nextSnap.away || ''}` : null;
   const nextKf = nextKey ? state?.keyFixtures?.[nextKey] : null;
@@ -533,7 +647,6 @@ function computeXpSummary(state) {
     agentBonusXp,
     agentPenaltyXp,
     agentNetXp,
-    modeAdjustment,
     keyMultiplier,
     keyReasons,
     spent: xp.spent,
@@ -632,15 +745,13 @@ function commitXpPending(state, appliedResult) {
     ...applied.map((a) => ({ ability: abilityLabel(a.key), from: a.from, to: a.to, gameDate, source: 'xp' })),
   ].slice(-200);
 
-  xp.spent = (Number(xp.spent) || 0) + totalCost;
-  xp.history.push({
+  recordHistorySpend(state, xp, {
     at: new Date().toISOString(),
     gameDate,
     cost: totalCost,
     changes: applied.map((a) => ({ key: a.key, label: a.label, from: a.from, to: a.to })),
     backup: appliedResult?.backup || null,
   });
-  if (xp.history.length > 50) xp.history = xp.history.slice(-50);
   xp.pending = [];
   return computeXpSummary(state);
 }
@@ -737,8 +848,7 @@ function commitSkillPending(state, appliedResult) {
     }
   }
 
-  xp.spent = (Number(xp.spent) || 0) + totalCost;
-  xp.history.push({
+  recordHistorySpend(state, xp, {
     at: new Date().toISOString(),
     gameDate,
     kind: 'skills',
@@ -749,7 +859,6 @@ function commitSkillPending(state, appliedResult) {
     ],
     backup: appliedResult?.backup || null,
   });
-  if (xp.history.length > 50) xp.history = xp.history.slice(-50);
   xp.pendingSkills = [];
   return computeXpSummary(state);
 }
@@ -760,26 +869,9 @@ function setXpMode(state, rawMode) {
     throw new Error('Modo de XP no válido. Usa: realista, normal o arcade.');
   }
   const xp = ensureXpState(state);
-  const prevMode = xp.mode;
-  lockPlayedMatchModes(state, prevMode);
-  if (nextMode === prevMode) {
-    return computeXpSummary(state);
-  }
-
-  // Captura la XP disponible exacta antes de cambiar de modo y la convierte tomando Normal (x1) como base fija,
-  // de modo que cambiar entre Realista / Normal / Arcade sea simétrico y nunca pierda XP ni reste sobre lo gastado.
-  const before = computeEarnedSummary(state, xp);
-  const budgetBefore = Math.max(0, before.rawEarnedUnrounded - (Number(xp.spent) || 0));
-  const prevMult = modeOf(prevMode).gainMult;
-  const nextMult = modeOf(nextMode).gainMult;
-  if (budgetBefore > 0 && prevMult > 0) {
-    const normalEquiv = budgetBefore / prevMult;
-    const nextBudget = normalEquiv * nextMult;
-    const nextAdj = (Number(xp.modeAdjustment) || 0) + (nextBudget - budgetBefore);
-    xp.modeAdjustment = Math.abs(nextAdj) < 1e-6 ? 0 : nextAdj;
-  }
-
+  const earnedByMode = syncSpentLedger(state, xp);
   xp.mode = nextMode;
+  syncSpentLedger(state, xp, earnedByMode);
 
   const prof = state?.snapshot?.player?.profile;
   const baseAbilities = { ...(prof?.abilities || {}) };
@@ -789,8 +881,8 @@ function setXpMode(state, rawMode) {
   let { projectedOvr } = recalcPendingAbilities(xp, baseAbilities, position, xp.mode);
   recalcPendingSkills(xp, owned, projectedOvr, xp.mode);
 
-  const after = computeEarnedSummary(state, xp);
-  const budget = Math.max(0, after.earned - (Number(xp.spent) || 0));
+  const earned = Number(earnedByMode[xp.mode]) || 0;
+  const budget = Math.max(0, earned - (Number(xp.spent) || 0));
   const pendingTotal = () => (
     xp.pending.reduce((s, x) => s + (Number(x.cost) || 0), 0)
     + xp.pendingSkills.reduce((s, x) => s + (Number(x.cost) || 0), 0)
@@ -829,7 +921,6 @@ module.exports = {
   matchXp,
   collectPlayedMatches,
   ensureXpState,
-  lockPlayedMatchModes,
   computeXpSummary,
   setXpMode,
   queueXpUpgrade,

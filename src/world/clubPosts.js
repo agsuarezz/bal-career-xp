@@ -4,6 +4,7 @@
 // et les départs, sa prolongation. Les clubs de son championnat (pas les autres) annoncent aussi leurs recrues.
 // Textes dans la langue choisie (voir postTexts.js).
 
+const { matchWinnerSide, formatMatchResult } = require('../save/blReader');
 const { officialAuthor, realClubHandle } = require('./clubAccounts');
 const { clubHandle } = require('./mentions');
 const { postTexts } = require('./texts/posts');
@@ -21,12 +22,13 @@ function clubPosts({ snapshot: s, changes, transfers = [], handle, max = 6, lang
   const results = changes.newResults || [];
   results.forEach((r, i) => {
     const home = r.venue === 'domicile';
-    const [gf, ga] = home ? r.score : [r.score[1], r.score[0]];
     const opp = home ? r.away : r.home;
-    const head = gf > ga ? L.win : gf === ga ? L.draw : L.loss;
+    const side = home ? 0 : 1;
+    const winSide = matchWinnerSide(r);
+    const head = winSide === side ? L.win : winSide < 0 ? L.draw : L.loss;
     const scorers = (home ? r.events?.home : r.events?.away)?.scorers || [];
     const line = scorers.length ? `\n\n⚽ ${scorers.map((x) => `${x.name}${x.goals > 1 ? ` (x${x.goals})` : ''}`).join(', ')}` : '';
-    posts.push({ key: `ft|${r.id}`, author: mine, weight: 1.5, importance: 97, text: `⏱️ ${L.fullTime} | ${head}\n\n${r.home} ${r.score[0]}-${r.score[1]} ${r.away}${line}${r.competition ? `\n\n🏆 ${r.competition}` : ''}` });
+    posts.push({ key: `ft|${r.id}`, author: mine, weight: 1.5, importance: 97, text: `⏱️ ${L.fullTime} | ${head}\n\n${formatMatchResult(r)}${line}${r.competition ? `\n\n🏆 ${r.competition}` : ''}` });
     // Ses buts et passes décisives (le total de la saison seulement pour le dernier match de la synchro : il est à jour).
     const g = r.me?.goals || 0, a = r.me?.assists || 0;
     if (g || a) {

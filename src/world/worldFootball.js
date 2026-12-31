@@ -117,14 +117,26 @@ function worldFootball(scores, { since = null, today, seen = {}, league = null }
   // Le joueur du mois : le mois fini, une seule fois.
   const prev = monthBefore(today.slice(0, 7));
   const potm = seen.month !== prev && !(seen.month > prev) ? playersOfMonth(scores, prev, { league }) : null;
-  // Le footballeur de l'année, la récompense du jeu (lue dans la sauvegarde) : la dernière décernée, une seule fois, et
-  // seulement si elle est de cette année ou de la précédente (pas le palmarès d'avant la carrière).
-  const lastPoty = (scores.poty || [])[0];
+  // Premios individuales del juego (Balón de Oro / Mundial, Europa, Sudamérica, Asia): prioriza el ganador del usuario
+  // o cualquier premio nuevo respecto a seen.potyByAward / seen.poty.
+  const potyList = Array.isArray(scores.poty) ? scores.poty : [];
+  const seenByAward = { ...(seen.potyByAward || {}) };
   const year = Number(today.slice(0, 4));
-  const poty = lastPoty && lastPoty.year >= year - 1 && seen.poty !== lastPoty.year && !(seen.poty > lastPoty.year) ? {
+  const unseenPoty = potyList.filter((e) => {
+    if (!e || e.year < year - 1) return false;
+    const key = e.award || 'world';
+    const prevY = seenByAward[key] ?? (key === 'world' ? seen.poty : null);
+    return prevY !== e.year && !(prevY > e.year);
+  });
+  const lastPoty = unseenPoty.find((e) => e.podium?.[0]?.[3] === 1) || unseenPoty[0] || null;
+  const potyAwardKey = lastPoty?.award || 'world';
+  if (lastPoty) seenByAward[potyAwardKey] = lastPoty.year;
+  const prevSameAward = lastPoty ? potyList.find((e) => (e.award || 'world') === potyAwardKey && e.year < lastPoty.year) : null;
+  const poty = lastPoty ? {
     year: lastPoty.year,
+    award: potyAwardKey,
     ranking: lastPoty.podium.filter(([player]) => player).map(([player, ref, points, me], i) => ({ rank: i + 1, player, team: team(ref), points, ...(me ? { is_the_user: true } : {}) })),
-    ...((scores.poty || [])[1] ? { previous: { year: scores.poty[1].year, winner: scores.poty[1].podium[0]?.[0] || null, team: team(scores.poty[1].podium[0]?.[1]) } } : {}),
+    ...(prevSameAward ? { previous: { year: prevSameAward.year, winner: prevSameAward.podium[0]?.[0] || null, team: team(prevSameAward.podium[0]?.[1]) } } : {}),
   } : null;
   const awards = {
     ...(poty?.ranking.length ? { player_of_the_year: poty } : {}),
@@ -139,7 +151,7 @@ function worldFootball(scores, { since = null, today, seen = {}, league = null }
     standouts: standouts.slice(0, MAX_STANDOUTS).map(({ europe, ...s }) => s),
     competitions,
     ...(Object.keys(awards).length ? { awards } : {}),
-    marks: { month: potm ? prev : seen.month || null, rounds, poty: poty?.ranking.length ? poty.year : seen.poty || null },
+    marks: { month: potm ? prev : seen.month || null, rounds, poty: poty?.ranking.length && potyAwardKey === 'world' ? poty.year : seen.poty || null, potyByAward: seenByAward },
   };
 }
 
@@ -177,7 +189,7 @@ function worldBrief(w) {
       ...(c.top_scorers?.[0] ? { top_scorer: `${c.top_scorers[0].player} (${c.top_scorers[0].team}), ${c.top_scorers[0].goals} goals` } : {}),
     })),
     standouts: (w.standouts || []).slice(0, 5).map((s) => `${s.player} (${s.team}): ${s.goals} goal(s)${s.assists ? ` and ${s.assists} assist(s)` : ''} in ${s.match}, ${s.competition}, ${s.date}`),
-    ...(poty ? { player_of_the_year: `the game's « footballeur de l'année » ${poty.year}: ${poty.ranking.map((r) => `${r.rank}. ${r.player} (${r.team}) ${r.points} points`).join(', ')}` } : {}),
+    ...(poty ? { player_of_the_year: `${poty.award === 'europe' ? 'UEFA Best Player in Europe' : poty.award === 'south_america' ? 'South American Footballer of the Year' : poty.award === 'asia' ? 'Asian Footballer of the Year' : 'World Footballer of the Year / Ballon d’Or'} ${poty.year}: ${poty.ranking.map((r) => `${r.rank}. ${r.player} (${r.team}) ${r.points} points`).join(', ')}` } : {}),
     ...(potm ? { player_of_the_month: `${potm.player} (${potm.team}), ${w.awards.player_of_the_month.month}: ${potm.goals} goals in ${potm.apps} matches, average rating ${potm.avg}` } : {}),
   };
 }

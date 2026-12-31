@@ -8,59 +8,6 @@ const { loadDbTable } = require('./gameDb');
 
 const ROLES = ['GB', 'DC', 'DG', 'DD', 'MDC', 'MC', 'MG', 'MD', 'MOC', 'AG', 'AD', 'SA', 'AC'];
 const PHASE = 33;
-const TACTIC_SETTINGS_BYTES = 61;
-
-/**
- * Read the 61 tactical instruction bytes stored after the 3 formation phases in TEAM_BLOCK + TACTIC_A.
- * Verified against Tactics.bin + BL00000000 across FL27 clubs.
- */
-function readTactics(buf, offset = 0) {
-  if (!buf || offset < 0 || offset + 45 > buf.length) return null;
-  const attackingStyle = buf[offset];
-  const buildUp = buf[offset + 1];
-  const attackingArea = buf[offset + 2];
-  const positioning = buf[offset + 3];
-  const defensiveStyle = buf[offset + 4];
-  const containmentArea = buf[offset + 5];
-  const pressing = buf[offset + 6];
-  const flags = [attackingStyle, buildUp, attackingArea, positioning, defensiveStyle, containmentArea, pressing];
-  if (flags.some((v) => v !== 0 && v !== 1)) return null;
-  const slider = (pos) => {
-    const v = buf[offset + pos];
-    return v >= 1 && v <= 10 ? v : null;
-  };
-  return {
-    attackingStyle,
-    buildUp,
-    attackingArea,
-    positioning,
-    defensiveStyle,
-    containmentArea,
-    pressing,
-    supportRange: slider(41),
-    defensiveLine: slider(43),
-    compactness: slider(44),
-  };
-}
-
-function summarizeTeamTactics(formation, tactics) {
-  if (!formation && !tactics) return null;
-  const formName = formation ? gameName(formation.roles) : null;
-  if (!tactics) return formName ? { formation: formName } : null;
-  return {
-    formation: formName,
-    attackingStyle: tactics.attackingStyle === 1 ? 'Posesión' : 'Contraataque',
-    buildUp: tactics.buildUp === 1 ? 'Pase corto' : 'Balón largo',
-    attackingArea: tactics.attackingArea === 1 ? 'Centro' : 'Bandas',
-    positioning: tactics.positioning === 1 ? 'Flexible' : 'Mantener formación',
-    defensiveStyle: tactics.defensiveStyle === 1 ? 'Defensa total' : 'Presión frontal',
-    containmentArea: tactics.containmentArea === 1 ? 'Centro' : 'Bandas',
-    pressing: tactics.pressing === 1 ? 'Conservadora' : 'Agresiva',
-    supportRange: tactics.supportRange,
-    defensiveLine: tactics.defensiveLine,
-    compactness: tactics.compactness,
-  };
-}
 
 // Nom affiché par le jeu dans le plan de jeu : une ligne par famille de rôles (défenseurs, milieux défensifs, milieux
 // centraux, milieux excentrés et offensifs, attaquants). Vérifié le 26/10/2026 : le 4-4-2 de la base (tactique 6949)
@@ -137,4 +84,4 @@ function formationOptions(templates, max = 12) {
   return options.sort((a, b) => b.count - a.count).slice(0, max);
 }
 
-module.exports = { ROLES, PHASE, TACTIC_SETTINGS_BYTES, gameName, commonName, readPhase, readTactics, summarizeTeamTactics, phaseBytes, describe, loadTemplates, formationOptions };
+module.exports = { ROLES, PHASE, gameName, commonName, readPhase, phaseBytes, describe, loadTemplates, formationOptions };

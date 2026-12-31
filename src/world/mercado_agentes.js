@@ -7,7 +7,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const { leagueTable } = require('../save/blReader');
+const { leagueTable, matchWinnerSide } = require('../save/blReader');
+const { describe: describeFormation } = require('../save/formations');
 const { computeClubStrengthFromDb, estimateFl27Overall } = require('../save/gameDb');
 const { estimateOverall, ensureXpState, computeXpSummary } = require('./xpProgression');
 const { ensureLifeHub, queueSaveEffects } = require('./lifeHub');
@@ -434,13 +435,25 @@ function resolveClubInternalLevel(teamOrRef, clubName, {
   };
 }
 
+function resolveTableStanding(snapshot) {
+  const table = Array.isArray(snapshot?.table) ? snapshot.table : [];
+  const myClubRef = snapshot?.club?.ref;
+  const myClubName = snapshot?.club?.name;
+  const myRow = table.find(
+    (r) => r.mine || (myClubRef != null && r.ref === myClubRef) || (myClubName && r.team === myClubName),
+  ) || null;
+  const rankFrac = (myRow && table.length > 1)
+    ? clamp(1 - (myRow.pos - 1) / Math.max(1, table.length - 1), 0, 1)
+    : 0.5;
+  return { table, myRow, rankFrac };
+}
+
 function computeParticipationFactor(snapshot) {
   const st = snapshot?.stats?.total || {};
   const apps = Number(st.apps) || 0;
   const starts = Number(st.starts) || 0;
   const minutes = Number(st.minutes) || 0;
-  const table = Array.isArray(snapshot?.table) ? snapshot.table : [];
-  const myRow = table.find((r) => r.mine || (snapshot?.club?.ref != null && r.ref === snapshot.club.ref));
+  const { myRow } = resolveTableStanding(snapshot);
   const fixturesPlayed = (snapshot?.fixtures || []).filter((f) => f.played).length;
   const clubPlayed = Math.max(apps, fixturesPlayed, Number(myRow?.p) || 0);
 
@@ -472,6 +485,10 @@ function computeOptaScoutingPulse(snapshot, state = null, ovrUsed = null) {
     ? round2(recentPlayed.reduce((s, f) => s + Number(f.me.rating), 0) / recentPlayed.length)
     : avgRating;
 
+  const { myRow, rankFrac } = resolveTableStanding(snapshot);
+  const fixturesPlayed = (snapshot?.fixtures || []).filter((f) => f.played).length;
+  const clubPlayed = Math.max(apps, fixturesPlayed, Number(myRow?.p) || 0);
+
   const myClub = snapshot?.club?.name || '';
   const keyMap = state?.keyFixtures || {};
   let keyMatchesGood = 0;
@@ -480,27 +497,32 @@ function computeOptaScoutingPulse(snapshot, state = null, ovrUsed = null) {
     const key = `${f.date}|${f.home || ''}|${f.away || ''}`;
     if ((keyMap[key]?.multiplier ?? 1) <= 1) continue;
     const fGa = (Number(f.me.goals) || 0) + (Number(f.me.assists) || 0);
-    const fRat = Number(f.me.rating);
-    const won = Array.isArray(f.score) && ((f.home === myClub && f.score[0] > f.score[1]) || (f.away === myClub && f.score[1] > f.score[0]));
-    if (fGa >= 1 || (Number.isFinite(fRat) && fRat >= 6.5) || won) keyMatchesGood++;
+    const side = f.home === myClub ? 0 : f.away === myClub ? 1 : -1;
+    const won = side >= 0 && matchWinnerSide(f) === side;
+    if (fGa >= 1 || won || (f.me.starter && (Number(f.me.minutes) || 0) >= 65)) keyMatchesGood++;
   }
 
-  const gaPts = clamp(Math.round(gaPer90 * 45), 0, 40);
-  const ratPts = avgRating != null ? clamp(Math.round((avgRating - 5.5) * 18), 0, 35) : 10;
-  const momPts = (recentAvgRating != null ? clamp(Math.round((recentAvgRating - 5.8) * 7), 0, 10) : 4) + Math.min(5, keyMatchesGood * 2);
-  const volPts = clamp(apps * 2, 0, 10);
-  const optaScore = clamp(gaPts + ratPts + momPts + volPts, 0, 100);
+  const gaPts = clamp(Math.round(gaPer90 * 48), 0, 40);
+  const shareMin = clamp(minutes / Math.max(1, clubPlayed * 90), 0, 1);
+  const shareStarts = clamp(starts / Math.max(1, clubPlayed), 0, 1);
+  const minutesPts = clamp(Math.round(shareMin * 22 + shareStarts * 8 + Math.min(5, minutes / 300)), 0, 35);
+  const momPts = clamp(Math.round(rankFrac * 10) + Math.min(5, keyMatchesGood * 2), 0, 15);
+  const volPts = clamp(Math.round(minutes / 120), 0, 10);
+  const optaScore = clamp(gaPts + minutesPts + momPts + volPts, 0, 100);
 
   const primeraRadar = Boolean(
     ga >= 2
     || gaPer90 >= 0.45
-    || (avgRating != null && avgRating >= 6.5 && apps >= 3)
+    || (minutes >= 540 && rankFrac >= 0.55)
     || (ovrUsed != null && ovrUsed >= 71 && apps >= 2)
   );
 
   const gaPer90Label = `${gaPer90.toFixed(2)} G+A/90`;
+  const minutesLabel = minutes > 0 ? `${minutes} min · ${starts} tit.` : `${apps} PJ`;
+  const tableBadge = myRow?.pos ? `${myRow.pos}º en liga` : null;
   const ratingLabel = avgRating != null ? `Nota ${avgRating.toFixed(1)}` : 'Sin nota';
-  const badges = [gaPer90Label, ratingLabel];
+  const badges = [gaPer90Label, minutesLabel];
+  if (tableBadge) badges.push(tableBadge);
   if (keyMatchesGood > 0) badges.push(`${keyMatchesGood} ${keyMatchesGood === 1 ? 'cita clave' : 'citas clave'}`);
   if (primeraRadar) badges.push('Radar 1.ª División');
 
@@ -514,13 +536,17 @@ function computeOptaScoutingPulse(snapshot, state = null, ovrUsed = null) {
     gaPer90,
     avgRating,
     recentAvgRating,
+    rankFrac: round2(rankFrac),
+    tablePos: myRow?.pos ?? null,
     keyMatchesGood,
     optaScore,
     primeraRadar,
     gaPer90Label,
+    minutesLabel,
+    tableBadge,
     ratingLabel,
     badges,
-    summary: `${gaPer90Label} · ${ratingLabel}${minutes > 0 ? ` (${minutes} min)` : ''}`,
+    summary: `${gaPer90Label} · ${minutesLabel}${apps > 0 ? ` (${apps} PJ)` : ''}`,
   };
 }
 
@@ -553,9 +579,7 @@ function computeMarketReputation(state, snapshot, {
 
   // 2) ~30% nivel real del club (notaEquipo * factorParticipación)
   const leagueMeta = resolveLeagueMeta(snapshot?.league?.id, snapshot?.league?.name, lCfg);
-  const table = Array.isArray(snapshot?.table) ? snapshot.table : [];
-  const myRow = table.find((r) => r.mine || (snapshot?.club?.ref != null && r.ref === snapshot.club.ref) || r.team === snapshot?.club?.name);
-  const rankFrac = (myRow && table.length > 1) ? (1 - (myRow.pos - 1) / Math.max(1, table.length - 1)) : 0.5;
+  const { rankFrac } = resolveTableStanding(snapshot);
   const myClubTeam = career?.teams?.get?.(snapshot?.club?.ref) || {
     ref: snapshot?.club?.ref,
     name: snapshot?.club?.name,
@@ -591,8 +615,8 @@ function computeMarketReputation(state, snapshot, {
   const optaPulse = computeOptaScoutingPulse(snapshot, state, ovrUsed);
   const st = snapshot?.stats?.total || {};
   const apps = Number(st.apps) || 0;
+  const minutes = Number(st.minutes) || 0;
   const ga = (Number(st.goals) || 0) + (Number(st.assists) || 0);
-  const avgR = Number(st.avgRating);
   const recApps = Number(snapshot?.player?.careerRecords?.combinedTotals?.apps || 0);
   const completedChallenges = (state?.challenges?.history || []).filter((h) => h.status === 'completed').length;
   const keyMatchesPlayed = Object.values(state?.keyFixtures || {}).filter((k) => k?.played && (k?.multiplier ?? 1) > 1).length;
@@ -602,7 +626,10 @@ function computeMarketReputation(state, snapshot, {
   let perfRaw = 0;
   perfRaw += Math.min(5, Math.floor((apps + recApps * 0.25) / 5));
   perfRaw += Math.min(5, Math.floor(ga / 2));
-  if (Number.isFinite(avgR) && avgR >= 6.2) perfRaw += clamp(Math.round((avgR - 6.0) * 2.5), 1, 5);
+  perfRaw += Math.min(5, Math.floor(minutes / 320) + (participationFactor >= 0.72 ? 2 : 0));
+  if (rankFrac >= 0.60 && participationFactor >= 0.55) {
+    perfRaw += rankFrac >= 0.75 ? 3 : 2;
+  }
   perfRaw += Math.min(3, completedChallenges + keyMatchesPlayed);
   perfRaw += Math.min(4, trophies * 2 + seasonAwardPts);
   perfRaw += Math.min(2, Math.floor(optaPulse.optaScore / 35));
@@ -640,6 +667,8 @@ function computeMarketReputation(state, snapshot, {
     nextTierKey,
     leagueMeta,
     clubLevel,
+    rankFrac: round2(rankFrac),
+    participationFactor,
     optaPulse,
     parts: {
       ovrPts,
@@ -869,6 +898,127 @@ function positionFamily(pos) {
   return 'ATK';
 }
 
+const ROLE_ES = {
+  GB: 'PT',
+  DC: 'DFC',
+  DG: 'LI',
+  DD: 'LD',
+  MDC: 'MCD',
+  MC: 'MC',
+  MG: 'MI',
+  MD: 'MD',
+  MOC: 'MCO',
+  AG: 'EI',
+  AD: 'ED',
+  SA: 'SD',
+  AC: 'DC',
+};
+
+const COMPATIBLE_ROLES = {
+  GB: [],
+  DC: ['MDC', 'DG', 'DD'],
+  DG: ['MG', 'DC', 'DD'],
+  DD: ['MD', 'DC', 'DG'],
+  MDC: ['MC', 'DC'],
+  MC: ['MDC', 'MOC', 'MG', 'MD'],
+  MG: ['AG', 'MC', 'DG', 'MD'],
+  MD: ['AD', 'MC', 'DD', 'MG'],
+  MOC: ['MC', 'SA', 'AG', 'AD', 'AC'],
+  AG: ['MG', 'SA', 'AC', 'MOC', 'AD'],
+  AD: ['MD', 'SA', 'AC', 'MOC', 'AG'],
+  SA: ['AC', 'MOC', 'AG', 'AD'],
+  AC: ['SA', 'AG', 'AD', 'MOC'],
+};
+
+const TACTIC_LABELS = {
+  attackStyle: { posesion: 'Posesión', contraataque: 'Contraataque' },
+  buildUp: { corto: 'Pase corto', largo: 'Pase largo' },
+  attackArea: { centro: 'Por el centro', bandas: 'Por bandas' },
+  positioning: { flexible: 'Flexible', mantener: 'Mantener formación' },
+  defensiveStyle: { repliegue: 'Defensa total', presion_alta: 'Presión delantera' },
+  containment: { bandas: 'Contención en bandas', centro: 'Contención centro' },
+  pressing: { conservadora: 'Presión conservadora', agresiva: 'Presión agresiva' },
+};
+
+function computeSchemeFit(roles, myPos) {
+  if (!Array.isArray(roles) || !roles.length || !myPos) {
+    return { status: 'unknown', label: 'Esquema no disponible' };
+  }
+  const role = String(myPos || '').toUpperCase();
+  const roleEs = ROLE_ES[role] || role;
+  if (roles.includes(role)) {
+    const count = roles.filter((r) => r === role).length;
+    return {
+      status: 'exact',
+      label: count > 1 ? `Encaje exacto (${count}× ${roleEs})` : `Encaje exacto (${roleEs})`,
+    };
+  }
+  const compatList = COMPATIBLE_ROLES[role] || [];
+  const hits = [...new Set(compatList.filter((r) => roles.includes(r)))];
+  if (hits.length) {
+    return {
+      status: 'compatible',
+      label: `Compatible vía ${hits.map((r) => ROLE_ES[r] || r).join('/')} (tu pos: ${roleEs})`,
+    };
+  }
+  return {
+    status: 'adapt',
+    label: `Sin ${roleEs} puro en el XI (adaptación)`,
+  };
+}
+
+function buildStyleTag(t) {
+  if (!t) return null;
+  if (t.attackStyle === 'posesion') {
+    if (t.defensiveStyle === 'presion_alta' && t.defensiveLine >= 6) return 'Posesión y presión alta';
+    if (t.buildUp === 'corto') return 'Posesión y toque corto';
+    return 'Control de balón';
+  }
+  if (t.defensiveStyle === 'repliegue' && t.defensiveLine <= 5) return 'Bloque bajo y contraataque';
+  if (t.defensiveStyle === 'presion_alta') return 'Presión alta y transición rápida';
+  if (t.buildUp === 'largo') return 'Juego directo y contraataque';
+  return 'Transiciones rápidas';
+}
+
+function buildClubTacticalProfile(team, myPos = 'AC') {
+  if (!team) return null;
+  const desc = team.formation ? describeFormation(team.formation) : null;
+  const roles = Array.isArray(desc?.roles) ? desc.roles : [];
+  const rolesEs = roles.map((r) => ROLE_ES[r] || r);
+  const rawTac = team.tactics || null;
+  const tactics = rawTac ? {
+    ...rawTac,
+    attackStyleLabel: TACTIC_LABELS.attackStyle[rawTac.attackStyle] || rawTac.attackStyle,
+    buildUpLabel: TACTIC_LABELS.buildUp[rawTac.buildUp] || rawTac.buildUp,
+    attackAreaLabel: TACTIC_LABELS.attackArea[rawTac.attackArea] || rawTac.attackArea,
+    positioningLabel: TACTIC_LABELS.positioning[rawTac.positioning] || rawTac.positioning,
+    defensiveStyleLabel: TACTIC_LABELS.defensiveStyle[rawTac.defensiveStyle] || rawTac.defensiveStyle,
+    containmentLabel: TACTIC_LABELS.containment[rawTac.containment] || rawTac.containment,
+    pressingLabel: TACTIC_LABELS.pressing[rawTac.pressing] || rawTac.pressing,
+  } : null;
+
+  return {
+    coach: cleanStr(team.coach, 80) || null,
+    stadium: cleanStr(team.stadium, 80) || null,
+    formation: desc?.gameName || null,
+    commonFormation: desc?.name && desc.name !== desc.gameName ? desc.name : null,
+    roles,
+    rolesEs,
+    schemeFit: computeSchemeFit(roles, myPos),
+    tactics,
+    styleTag: buildStyleTag(rawTac),
+    attackSummary: tactics
+      ? `${tactics.attackStyleLabel} · ${tactics.buildUpLabel} · ${tactics.attackAreaLabel} · ${tactics.positioningLabel}`
+      : null,
+    defenseSummary: tactics
+      ? `${tactics.defensiveStyleLabel} · ${tactics.containmentLabel} · ${tactics.pressingLabel}`
+      : null,
+    slidersSummary: tactics
+      ? `Apoyo ${tactics.supportRange}/10 · Línea ${tactics.defensiveLine}/10 · Compacidad ${tactics.compactness}/10`
+      : null,
+  };
+}
+
 const FILIAL_SUFFIX_RE = /\s+(b|ii|castilla|atletic|atl[eé]tic|mestalla|promesas|deportivo|fortuna|vetusta|fabril|juventud)$/i;
 const FILIAL_PAIRS = [
   ['sociedad b', 'real sociedad'],
@@ -897,9 +1047,10 @@ function isFilialPromotion(fromName, toName, sameCountry = true) {
   return fBase !== f && fBase.length >= 4 && t.includes(fBase) && !t.match(FILIAL_SUFFIX_RE);
 }
 
-function buildClubDirectory(career, snapshot, leaguesCfg, clubLevelsCfg, db, userOvr) {
+function buildClubDirectory(career, snapshot, leaguesCfg, clubLevelsCfg, db, userOvr, userPos = null) {
   if (!career?.teams || typeof career.teams.values !== 'function') return [];
   const currentRef = Number(snapshot?.club?.ref ?? career?.club?.ref);
+  const myPos = userPos || snapshot?.player?.profile?.position || 'AC';
   const national = nationalTeams(career.teams);
 
   const counts = new Map();
@@ -981,7 +1132,7 @@ function buildClubDirectory(career, snapshot, leaguesCfg, clubLevelsCfg, db, use
       levelSource: levelInfo.levelSource,
       xiResolved: levelInfo.xiResolved,
       xiTotal: levelInfo.xiTotal,
-      tactics: t.tactics || null,
+      tacticalProfile: buildClubTacticalProfile(t, myPos),
     });
   }
   return list;
@@ -1023,23 +1174,47 @@ function evaluateClubCompatibility(club, { rep, archetype, leaguesCfg, clubLevel
   const sameRegion = club.region === curLeague.region;
   const regionCompatible = sameRegion || compatibleRegions.includes(club.region);
   const hasAgent = Boolean(archetype);
+  const curTierRank = leagueTierRank(curLeague.tier);
+  const curRankFrac = rep.rankFrac ?? 0.5;
+  const participationFactor = rep.participationFactor ?? rep.clubLevel?.participationFactor ?? 0.75;
+  const topHalfPrimeraMerit = Boolean(hasAgent && curTierRank >= 5 && curRankFrac >= 0.60 && participationFactor >= 0.65);
   const filialPromo = hasAgent && isFilialPromotion(myClubName, club.clubName, sameCountry);
-  const primeraBoost = Boolean(hasAgent && optaPulse?.primeraRadar && (club.leagueTier === 'top5_low' || club.leagueTier === 'bridge_high') && club.mediaXI <= rep.ovrUsed + 6.5);
+  const primeraBoost = Boolean(
+    hasAgent
+    && optaPulse?.primeraRadar
+    && (
+      club.leagueTier === 'top5_low'
+      || club.leagueTier === 'bridge_high'
+      || (topHalfPrimeraMerit && club.leagueTier === 'top5_mid')
+    )
+    && club.mediaXI <= rep.ovrUsed + 6.5
+  );
 
   // 1. Nivel interno real (notaEquipo + media_XI + previsión de rol) como criterio principal
   const maxReachNota = hasAgent
-    ? clamp(Math.round(rep.score * 1.15 + 24 + (rep.ovrUsed >= 82 ? 6 : 0) + (primeraBoost ? 4 : 0)), 38, 100)
+    ? clamp(Math.round(rep.score * 1.15 + 24 + (rep.ovrUsed >= 82 ? 6 : 0) + (primeraBoost ? 4 : 0) + (topHalfPrimeraMerit ? 5 : 0)), 38, 100)
     : (curNota + 2);
   const minFloorNota = hasAgent ? Math.max(18, curNota - 18) : Math.max(15, curNota - 24);
   let levelOk = true;
   let noAgentBlocked = false;
 
   if (!hasAgent) {
-    const tierJumpBlocked = leagueTierRank(club.leagueTier) > leagueTierRank(curLeague.tier);
+    const tierJumpBlocked = leagueTierRank(club.leagueTier) > curTierRank;
     if ((!sameCountry && !sameLeague) || tierJumpBlocked || targetNota > curNota + 2) {
       levelOk = false;
       noAgentBlocked = true;
       reasons.push(`Sin representante: limitado a clubes de tu división/país actual o nivel inferior (${club.league}). Contrata un agente para abrir saltos o el extranjero.`);
+    }
+  }
+
+  if (levelOk && hasAgent && curTierRank >= 5 && (participationFactor >= 0.65 || curRankFrac >= 0.50) && !filialPromo) {
+    const targetRankFrac = club.rankFrac ?? 0.5;
+    if ((club.leagueTier === 'top5_tier2' || club.leagueTier === 'americas_tier2') && targetRankFrac < 0.78) {
+      levelOk = false;
+      reasons.push('Ya compites en 1.ª División: no encaja bajar a zona media/baja de 2.ª');
+    } else if ((club.leagueTier === 'bridge_high' || club.leagueTier === 'bridge_mid') && targetRankFrac < 0.45) {
+      levelOk = false;
+      reasons.push(`Su posición actual (${club.rank}º) supone un paso atrás deportivo`);
     }
   }
 
@@ -1130,10 +1305,13 @@ function evaluateClubCompatibility(club, { rep, archetype, leaguesCfg, clubLevel
   }
 
   const roleBonus = rolePrediction.code === 'starter' ? 18 : rolePrediction.code === 'rotation' ? 10 : -18;
+  const targetRankFrac = club.rankFrac ?? 0.5;
+  const standingAdj = Math.round(targetRankFrac * 10) - (targetRankFrac < 0.25 ? 14 : 0);
   const fitScore = (valid ? 100 : 0)
     + (filialPromo ? 22 : sameCountry ? 16 : regionCompatible ? 10 : 0)
     + roleBonus
     + Math.round(positionalFit * 15)
+    + standingAdj
     - Math.abs(targetNota - clamp(curNota + 6, 35, 95)) * 0.6;
 
   return {
@@ -1239,7 +1417,7 @@ function generateShortlist(state, snapshot, career = null, { dataDir = null, db 
       fitScore: round2(ev.fitScore + stickyBonus + rollJit + tie),
       positionalFit: ev.positionalFit,
       archetypeMatch: archetype || 'libre',
-      tactics: club.tactics || null,
+      tacticalProfile: club.tacticalProfile || null,
       wasPrev,
     });
   }
@@ -1311,6 +1489,8 @@ function generateShortlist(state, snapshot, career = null, { dataDir = null, db 
     showcaseBonusEnabled,
     apps: optaPulse.apps,
     optaScore: optaPulse.optaScore,
+    tacticalVersion: 1,
+    filterVersion: 2,
   };
   return ma.shortlist;
 }
@@ -1384,7 +1564,7 @@ function validateFl27Offer(state, snapshot, career = null, { clubRef = null, clu
     criteria: ev.criteria,
     positionalFit: ev.positionalFit,
     archetype: archetype || null,
-    tactics: club.tactics || null,
+    tacticalProfile: club.tacticalProfile || null,
   };
 }
 
@@ -1419,6 +1599,7 @@ function applyOfferDecision(state, snapshot, career = null, { clubRef = null, cl
     } catch { /* usar datos pasados */ }
   }
   const resolvedName = validation?.clubName || clubName || `Club ${clubRef}`;
+  const resolvedLeague = validation?.league || league || '';
   const saveSuffix = saveResult?.mode === 'offer_redirect'
     ? ' · Oferta oficial enviada a FL27'
     : saveResult?.mode === 'direct_transfer'
@@ -1426,7 +1607,6 @@ function applyOfferDecision(state, snapshot, career = null, { clubRef = null, cl
       : saveResult?.mode === 'already_offered'
         ? ' · Oferta ya abierta en FL27'
         : '';
-  const resolvedLeague = validation?.league || league || '';
   const xp = ensureXpState(state);
   ma.claimedIds.push(decisionId);
 
@@ -1604,16 +1784,11 @@ function getMercadoAgentesView(state, snapshot, career = null, { dataDir = null,
     || ma.shortlistMeta?.showcaseBonusEnabled !== reputation.clubLevel.showcaseBonusEnabled
     || ma.shortlistMeta?.apps !== optaPulse.apps
     || ma.shortlistMeta?.optaScore !== optaPulse.optaScore
+    || ma.shortlistMeta?.tacticalVersion !== 1
+    || ma.shortlistMeta?.filterVersion !== 2
+    || ma.shortlist.some((c) => !c.tacticalProfile)
   )) {
     generateShortlist(state, snapshot, career, { dataDir, db });
-  }
-
-  if (career?.teams) {
-    for (const c of ma.shortlist || []) {
-      if (c && !c.tactics && c.clubRef != null) {
-        c.tactics = career.teams.get(Number(c.clubRef))?.tactics || null;
-      }
-    }
   }
 
   const fl27Offers = (snapshot?.player?.offers || [])
@@ -1625,8 +1800,7 @@ function getMercadoAgentesView(state, snapshot, career = null, { dataDir = null,
           validation = validateFl27Offer(state, snapshot, career, { clubRef: o.clubRef, clubQuery: o.club }, { dataDir, db });
         } catch { /* sin detalle */ }
       }
-      const tactics = validation?.tactics || (career?.teams && o.clubRef != null ? career.teams.get(Number(o.clubRef))?.tactics || null : null);
-      return { ...o, validation, tactics };
+      return { ...o, validation };
     });
 
   return {
@@ -1665,6 +1839,7 @@ module.exports = {
   saveClubLevelsConfig,
   ensureMercadoAgentesState,
   computeOptaScoutingPulse,
+  buildClubTacticalProfile,
   resolveClubInternalLevel,
   computeNotaEquipo,
   predictPlayerRole,

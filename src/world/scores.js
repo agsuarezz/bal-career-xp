@@ -175,9 +175,14 @@ function buildScores(career, { nameOf, clubRef, leagueId, playerId, today }) {
     .sort((a, b) => b.avg - a.avg || (b.goals + b.assists) - (a.goals + a.assists))[0];
   const potm = top ? { name: nameOf(top.id), teamRef: top.ref, apps: top.apps, goals: top.goals, assists: top.assists, avg: Math.round(top.avg * 100) / 100, month: today.slice(0, 7), me: top.id === playerId } : null;
 
-  // Footballeur de l'année : la récompense du jeu, lue dans la sauvegarde (son joueur peut y figurer un jour).
+  // Premios individuales del juego (0 = Mundial/Balón de Oro, 1 = Europa, 2 = Sudamérica, 3 = Asia).
   const who = (id) => (id === playerId ? career.player?.name || nameOf(id) : nameOf(id));
-  const poty = (career.playerOfYear || []).map((y) => ({ year: y.year, podium: y.podium.map((p) => [who(p.id) || null, p.teamRef, p.points, p.id === playerId ? 1 : 0]) }));
+  const poty = (career.playerOfYear || []).map((y) => ({
+    year: y.year,
+    ...(y.slot != null ? { slot: y.slot } : {}),
+    ...(y.award ? { award: y.award } : {}),
+    podium: y.podium.map((p) => [who(p.id) || null, p.teamRef, p.points, p.id === playerId ? 1 : 0]),
+  }));
 
   // La saison de chaque joueur des grandes compétitions et des siennes, toutes compétitions confondues (le comparateur
   // de Scoreline) : [nom, ref du club, matchs, buts, passes, matchs notés (45 minutes ou plus), note moyenne].

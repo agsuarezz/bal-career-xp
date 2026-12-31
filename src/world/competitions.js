@@ -4,7 +4,7 @@
 // Vrai compte X quand il est connu (Wikidata, licence CC0), sinon un pseudo fabriqué.
 
 const DATA = require('../data/competitionAccounts.json');
-const { competitionMatches, leagueTable } = require('../save/blReader');
+const { competitionMatches, leagueTable, formatMatchResult } = require('../save/blReader');
 const { realClubHandle } = require('./clubAccounts');
 const { postTexts, deName } = require('./texts/posts');
 const { roundEleven, seasonAwards } = require('./awards');
@@ -85,7 +85,7 @@ function importance(acc, ctx) {
   return acc.real ? 35 : 20;
 }
 
-const fmtScore = (m) => `${m.home.name} ${m.score[0]}-${m.score[1]} ${m.away.name}`;
+const fmtScore = (m) => formatMatchResult(m);
 
 // Buteurs d'un match, d'après les compositions (noms du jeu quand ils sont connus).
 function scorersLine(m, nameOf) {
