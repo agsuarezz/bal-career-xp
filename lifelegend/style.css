@@ -3146,6 +3146,7 @@ button.ib-person:disabled { cursor: default; }
 .pt-grand tr.sum td:last-child { border-radius: 0 var(--r-m) var(--r-m) 0; }
 .pt-route { margin-top: 22px; }
 .pt-route h3 { margin-bottom: 8px; font-size: 15px; font-weight: 700; }
+.pt-route .pt-route-nt { margin-top: 16px; }
 .pt-route ol { margin: 0; padding: 0; list-style: none; }
 .pt-route li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .pt-route li > span:not(.sc-crest) { display: flex; flex: 1; flex-direction: column; min-width: 0; }
@@ -3156,7 +3157,8 @@ button.ib-person:disabled { cursor: default; }
 /* Records et palmarès : deux colonnes, une image à gauche. */
 .pt-pairs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 28px; margin: 0; padding: 0; list-style: none; }
 .pt-pairs li { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.pt-pairs li > span:not(.sc-crest) { display: flex; flex-direction: column; min-width: 0; }
+.pt-pairs li > span:not(.sc-crest):not(.sc-lg) { display: flex; flex-direction: column; min-width: 0; }
+.pt-pairs .sc-lg { flex: none; }
 .pt-pairs b { font-size: 14px; font-weight: 600; }
 .pt-pairs small { color: var(--ink-3); font-size: 13px; }
 .pt-pairs i { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--surface-3); color: #f0c24b; }
@@ -5300,12 +5302,46 @@ html, body { height: 100%; overflow: hidden; background: var(--sh-back); }
 .ll-av-meta b { font-size: 15px; color: var(--ink); }
 .ll-av-meta small { font-size: 12.5px; color: var(--ink-3); }
 .ll-av-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.tac-box { display: grid; gap: 5px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface-2); }
-.tac-lbl { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-3); }
-.tac-chips { display: flex; flex-wrap: wrap; gap: 5px; }
-.tac-meta { font-size: 11px; color: var(--ink-3); line-height: 1.35; }
-.tac-row.is-compact { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
-.tac-row.is-compact .mk-chip { height: 20px; padding: 0 7px; font-size: 11px; }
+.ag-tac-box, .ag-tac-strip { display: grid; gap: 6px; padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface); }
+.ag-tac-strip { background: color-mix(in srgb, var(--surface) 78%, var(--surface-2)); }
+.ag-tac-chip { display: inline-flex; align-items: center; min-height: 22px; padding: 1px 8px; border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--surface-2); color: var(--ink-2); font-size: 11.5px; font-weight: 600; }
+.ag-tac-line { margin: 0; font-size: 12px; color: var(--ink-3); line-height: 1.35; }
+.ag-tac-roles { margin: 0; font-size: 12px; color: var(--ink-2); line-height: 1.4; }
+.ag-tac-roles b { color: var(--ink); }
+.ag-tac-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ag-tac-col { display: grid; gap: 3px; align-content: start; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface-2); font-size: 12px; color: var(--ink-2); line-height: 1.4; }
+.ag-tac-col strong { font-size: 11.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--gold-ink); }
 @media (max-width: 680px) {
-  .ag-cl-row, .ag-cl-add { grid-template-columns: 1fr; }
+  .ag-cl-row, .ag-cl-add, .ag-tac-grid { grid-template-columns: 1fr; }
 }
+
+/* Récords de Carrera */
+.rec-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(126px, 1fr)); gap: 8px; }
+.rec-kpi { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface); box-shadow: var(--shadow-card); }
+.rec-kpi span { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rec-kpi b { font-size: 20px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.rec-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.rec-filter { min-height: 30px; padding: 4px 12px; border: 1px solid var(--line-2); border-radius: var(--r-pill); background: var(--surface); color: var(--ink-2); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
+.rec-filter:hover { border-color: var(--gold); color: var(--ink); }
+.rec-filter.on { border-color: var(--gold); background: var(--gold-soft); color: var(--gold-ink); }
+.rec-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px; }
+.rec-card { display: grid; gap: 9px; align-content: start; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); box-shadow: var(--shadow-card); }
+.rec-card.is-legendary { border-color: color-mix(in srgb, var(--gold) 45%, var(--line)); background: linear-gradient(155deg, color-mix(in srgb, var(--gold) 8%, var(--surface)), var(--surface) 58%); }
+.rec-card.is-mythic { border-color: color-mix(in srgb, #a855f7 55%, var(--line)); background: linear-gradient(155deg, color-mix(in srgb, #a855f7 10%, var(--surface)), var(--surface) 60%); }
+.rec-card.is-completed { border-color: color-mix(in srgb, var(--win) 50%, var(--line)); background: linear-gradient(155deg, color-mix(in srgb, var(--win) 9%, var(--surface)), var(--surface) 62%); }
+.rec-card-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.rec-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.rec-card h3 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
+.rec-tier { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--r-pill); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.rec-tier.is-epic { background: color-mix(in srgb, #38bdf8 16%, transparent); border: 1px solid color-mix(in srgb, #38bdf8 45%, transparent); color: #38bdf8; }
+.rec-tier.is-legendary { background: var(--gold-soft); border: 1px solid color-mix(in srgb, var(--gold) 50%, transparent); color: var(--gold-ink); }
+.rec-tier.is-mythic { background: color-mix(in srgb, #a855f7 18%, transparent); border: 1px solid color-mix(in srgb, #a855f7 55%, transparent); color: #c084fc; }
+.rec-xp-big { font-size: 12px; height: 24px; padding: 0 10px; }
+.rec-done-date { font-size: 11.5px; color: var(--ink-3); margin-left: auto; }
+.rec-teaser-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; }
+.rec-mini { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface-2); }
+.rec-mini-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.rec-mini-top b { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-mini small { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.rec-card.is-completed .ch-bar-fill { background: var(--win); }
+.rec-card.is-mythic:not(.is-completed) .ch-bar-fill { background: #a855f7; }

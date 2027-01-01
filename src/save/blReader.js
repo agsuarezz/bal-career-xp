@@ -7,7 +7,7 @@
 const fs = require('fs');
 const { decryptSave } = require('./pesCrypt');
 const { readPlayerProfile } = require('./playerProfile');
-const { readPhase, readTactics, summarizeTeamTactics, PHASE } = require('./formations');
+const { readPhase } = require('./formations');
 const { readTraining } = require('./training');
 const { saveLayout, plausibleId } = require('./layout');
 
@@ -146,7 +146,7 @@ function readTeams(d, L) {
     team.index = k;
     // Formation de la tactique A (1re phase), celle du plan de jeu : voir formations.js.
     team.formation = readPhase(d, o + TACTIC_A);
-    team.tactics = summarizeTeamTactics(team.formation, readTactics(d, o + TACTIC_A + 3 * PHASE));
+    team.tactics = readTeamTactics(d, o + TACTIC_A);
     const c = L.coach == null ? -1 : L.coach + COACH_STRIDE * team.slot;
     if (c >= 8 && c + 0x40 < d.length && d.readUInt32LE(c - 8) === team.slot) {
       team.coach = prettyName(cstr(d, c, 0x40)) || null;
@@ -250,7 +250,10 @@ function readMatches(d, teams, comps, L) {
     const homeLineup = readLineup(d, o + 0x1C), awayLineup = readLineup(d, o + 0x1C + 16 * SLOTS_PER_SIDE);
     m.played = homeLineup.length >= 7 && awayLineup.length >= 7;
     if (m.played) {
-      m.score = [d[o + 0x14], d[o + 0x17]];
+      // 0x14/0x17 = goles 90 min, 0x15/0x18 = goles prórroga, 0x16/0x19 = tanda de penaltis.
+      m.score = [d[o + 0x14] + d[o + 0x15], d[o + 0x17] + d[o + 0x18]];
+      const penH = d[o + 0x16], penA = d[o + 0x19];
+      if (penH || penA) m.penalties = [penH, penA];
       m.homeLineup = homeLineup;
       m.awayLineup = awayLineup;
     }
@@ -568,6 +571,9 @@ const POTY_TABLE = 0xBEE290;
 const POTY_STRIDE = 0x17D8;
 const POTY_SLOTS = 6;
 const POTY_PODIUM = 3;
+// En PES 2021 / FL27, la tabla almacena los 4 premios individuales continentales/mundiales por índice de ranura:
+// 0 = Balón de Oro / Mundial, 1 = Mejor en Europa (UEFA), 2 = Sudamérica, 3 = Asia.
+const POTY_AWARDS = ['world', 'europe', 'south_america', 'asia'];
 function readPlayerOfYear(d, L = null) {
   const out = [];
   const base = L ? L.player + (POTY_TABLE - PLAYER_REC) : POTY_TABLE;
@@ -583,9 +589,9 @@ function readPlayerOfYear(d, L = null) {
       if (!id || id === 0xFFFFFFFF) break;
       podium.push({ id, teamRef: d.readUInt32LE(r + 8), points: d.readUInt32LE(r + 12) });
     }
-    if (podium.length) out.push({ year, podium });
+    if (podium.length) out.push({ slot: k, award: POTY_AWARDS[k] || 'world', year, podium });
   }
-  return out.sort((a, b) => b.year - a.year);
+  return out.sort((a, b) => b.year - a.year || a.slot - b.slot);
 }
 
 function readCareer(savePath) {
@@ -640,4 +646,65 @@ function peekSave(savePath) {
   return { fileType: file.fileType, game: file.gameVersion, ...readDescription(file.description) };
 }
 
-module.exports = { readCareer, peekSave, readTeams, competitionMatches, leagueTable, scorers, prettyName, readPlayerOfYear, PLAYER_REC };
+/**
+ * Lee las instrucciones tácticas y deslizadores de la Táctica A (bloque +99 desde TACTIC_A).
+ * @param {Buffer|Uint8Array} d
+ * @param {number} tacticOffset
+ * @returns {object|null}
+ */
+function readTeamTactics(d, tacticOffset) {
+  const base = tacticOffset + 99;
+  if (!d || base < 0 || base + 45 > d.length) return null;
+  for (let i = 0; i <= 6; i++) {
+    if (d[base + i] !== 0 && d[base + i] !== 1) return null;
+  }
+  const supportRange = d[base + 41];
+  const defensiveLine = d[base + 43];
+  const compactness = d[base + 44];
+  if (
+    supportRange < 1 || supportRange > 10 ||
+    defensiveLine < 1 || defensiveLine > 10 ||
+    compactness < 1 || compactness > 10
+  ) {
+    return null;
+  }
+  return {
+    attackStyle: d[base + 0] === 1 ? 'posesion' : 'contraataque',
+    buildUp: d[base + 1] === 1 ? 'corto' : 'largo',
+    attackArea: d[base + 2] === 1 ? 'centro' : 'bandas',
+    positioning: d[base + 3] === 1 ? 'flexible' : 'mantener',
+    defensiveStyle: d[base + 4] === 1 ? 'repliegue' : 'presion_alta',
+    containment: d[base + 5] === 1 ? 'bandas' : 'centro',
+    pressing: d[base + 6] === 1 ? 'conservadora' : 'agresiva',
+    supportRange,
+    defensiveLine,
+    compactness,
+  };
+}
+
+/**
+ * Devuelve el lado ganador de un partido (0 = local, 1 = visitante, -1 = empate/no jugado),
+ * teniendo en cuenta la tanda de penaltis si existe.
+ */
+function matchWinnerSide(m) {
+  if (!m || !m.played || !Array.isArray(m.score) || m.score.length < 2) return -1;
+  if (Array.isArray(m.penalties) && m.penalties.length === 2 && m.penalties[0] !== m.penalties[1]) {
+    return m.penalties[0] > m.penalties[1] ? 0 : 1;
+  }
+  if (m.score[0] !== m.score[1]) return m.score[0] > m.score[1] ? 0 : 1;
+  return -1;
+}
+
+/**
+ * Formatea el resultado de un partido incluyendo los penaltis cuando los hay.
+ */
+function formatMatchResult(m) {
+  const homeName = typeof m?.home === 'string' ? m.home : (m?.home?.name || '');
+  const awayName = typeof m?.away === 'string' ? m.away : (m?.away?.name || '');
+  const base = `${homeName} ${m.score[0]}-${m.score[1]} ${awayName}`;
+  return Array.isArray(m?.penalties) && m.penalties.length === 2
+    ? `${base} (${m.penalties[0]}-${m.penalties[1]} pen.)`
+    : base;
+}
+
+module.exports = { readCareer, peekSave, readTeams, readTeamTactics, competitionMatches, leagueTable, scorers, prettyName, readPlayerOfYear, matchWinnerSide, formatMatchResult, PLAYER_REC };

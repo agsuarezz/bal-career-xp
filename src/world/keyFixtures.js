@@ -194,7 +194,36 @@ function matchTeamRef(m, side) {
   return m.awayRef ?? m.away?.ref ?? m.away;
 }
 
+function allPlayerFixtures(snapshot, { includeUnplayedNt = true } = {}) {
+  const club = (Array.isArray(snapshot?.fixtures) ? snapshot.fixtures : []).map((f) => ({
+    ...f,
+    isNational: Boolean(f?.isNational),
+    team: f?.team || snapshot?.club?.name || '',
+  }));
+  const ntName = snapshot?.nationalTeam?.name || '';
+  const ntRef = snapshot?.nationalTeam?.ref ?? null;
+  const inSquad = Boolean(snapshot?.nationalTeam?.inSquad);
+  const nt = (Array.isArray(snapshot?.nationalTeam?.fixtures) ? snapshot.nationalTeam.fixtures : [])
+    .filter((f) => f && (f.played || includeUnplayedNt || inSquad))
+    .map((f) => ({
+      ...f,
+      isNational: true,
+      team: ntName,
+      teamRef: ntRef,
+    }));
+  const seen = new Set();
+  const out = [];
+  for (const f of [...club, ...nt]) {
+    const k = fixtureKey(f);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(f);
+  }
+  return out;
+}
+
 function detectCupKnockout(fixture, snapshot, careerMatches) {
+  if (fixture.isNational) return null;
   const leagueId = snapshot?.league?.id;
   if (fixture.competitionId != null && leagueId != null && fixture.competitionId === leagueId) return null;
   const compName = String(fixture.competition || '').toLowerCase();
@@ -231,13 +260,90 @@ function detectCupKnockout(fixture, snapshot, careerMatches) {
   return null;
 }
 
+function majorNtTournamentLabel(compName) {
+  const c = String(compName || '').toLowerCase();
+  if (/world\s*cup|mundial|coupe\s*du\s*monde|copa\s*del\s*mundo/.test(c)) return 'Mundial';
+  if (/\beuro\b|uefa\s*euro|eurocopa/.test(c)) return 'Eurocopa';
+  if (/copa\s*am[eé]rica/.test(c)) return 'Copa América';
+  if (/nations\s*league/.test(c)) return 'Nations League';
+  if (/africa\s*cup|cup\s*of\s*nations|afcon|asian\s*cup|gold\s*cup|confederations|finalissima/.test(c)) return 'Torneo internacional';
+  return null;
+}
+
+function isGroupStageComp(compMatches) {
+  if (!Array.isArray(compMatches) || compMatches.length < 3) return false;
+  const teams = new Set();
+  const byDate = new Map();
+  for (const cm of compMatches) {
+    const h = Number(matchTeamRef(cm, 'home'));
+    const a = Number(matchTeamRef(cm, 'away'));
+    if (Number.isFinite(h) && h > 0 && h !== 0xFFFFFFFF) teams.add(h);
+    if (Number.isFinite(a) && a > 0 && a !== 0xFFFFFFFF) teams.add(a);
+    if (cm.date) byDate.set(cm.date, (byDate.get(cm.date) || 0) + 1);
+  }
+  const n = teams.size;
+  if (n < 3 || n > 6) return false;
+  const dateCounts = [...byDate.values()];
+  const maxPerDate = Math.max(0, ...dateCounts);
+  const minPerDate = Math.min(...dateCounts);
+  // Todos contra todos en fase de grupos: n*(n-1)/2 (o doble vuelta) con número constante de partidos por jornada.
+  return compMatches.length >= (n * (n - 1)) / 2 && maxPerDate === minPerDate;
+}
+
+function detectNationalTournamentMatch(fixture, careerMatches) {
+  if (!fixture?.isNational) return null;
+  const compName = String(fixture.competition || '').toLowerCase();
+  if (/friendly|amistoso|amical|amichevole|freundschaft/.test(compName)) return null;
+
+  const tourney = majorNtTournamentLabel(compName);
+  const isQualifier = /qualif|eliminat|clasific/.test(compName);
+  if (!tourney && !isQualifier) return null;
+  if (isQualifier && !tourney) {
+    return { label: 'Eliminatorias (Selección)', code: 'nt_qualifier', major: false };
+  }
+
+  const list = Array.isArray(careerMatches) ? careerMatches : [];
+  const compMatches = list.filter((cm) => cm && cm.competitionId === fixture.competitionId && cm.date);
+  if (!compMatches.length || isGroupStageComp(compMatches)) {
+    return { label: `${tourney} · Fase de grupos`, code: 'nt_group', major: false };
+  }
+
+  const windowMatches = compMatches.filter((cm) => Math.abs(daysBetween(cm.date, fixture.date)) <= 3);
+  const pairKeys = windowMatches.map((cm) => {
+    const h = String(matchTeamRef(cm, 'home'));
+    const a = String(matchTeamRef(cm, 'away'));
+    return h < a ? `${h}|${a}` : `${a}|${h}`;
+  });
+  const uniquePairs = new Set(pairKeys).size;
+  const hasRepeat = uniquePairs < windowMatches.length;
+  const effectiveCount = hasRepeat ? Math.max(1, Math.round(windowMatches.length / 2)) : windowMatches.length;
+  const maxCompDate = compMatches.reduce((mx, cm) => (cm.date > mx ? cm.date : mx), '');
+
+  if (effectiveCount === 1 && compMatches.length > 2 && daysBetween(fixture.date, maxCompDate) > 5) {
+    return { label: `${tourney} · Eliminatoria`, code: 'nt_knockout', major: true };
+  }
+  // En Mundial / Copa América el 3.º puesto y la Final suelen disputarse el mismo fin de semana.
+  if (effectiveCount <= 2 && daysBetween(fixture.date, maxCompDate) <= 1) {
+    const stage = effectiveCount === 1 ? 'Final' : 'Final / 3.º puesto';
+    return { label: `${tourney} · ${stage}`, code: 'nt_final', major: true };
+  }
+  if (effectiveCount === 2) return { label: `${tourney} · Semifinales`, code: 'nt_semis', major: true };
+  if (effectiveCount <= 4) return { label: `${tourney} · Cuartos de final`, code: 'nt_quarters', major: true };
+  if (effectiveCount <= 8) return { label: `${tourney} · Octavos de final`, code: 'nt_r16', major: true };
+  return { label: `${tourney} · Eliminatoria`, code: 'nt_knockout', major: true };
+}
+
 function findNextFixtureKey(snapshot) {
-  if (snapshot?.next?.date) return fixtureKey(snapshot.next);
   const today = snapshot?.gameDate || '';
-  const next = (snapshot?.fixtures || [])
+  const all = allPlayerFixtures(snapshot, { includeUnplayedNt: false })
     .filter((f) => f && !f.played && (!today || f.date >= today))
-    .sort((a, b) => String(a.date).localeCompare(String(b.date)))[0];
-  return next ? fixtureKey(next) : '';
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  if (all.length) return fixtureKey(all[0]);
+  if (snapshot?.next?.date) return fixtureKey(snapshot.next);
+  if (snapshot?.nationalTeam?.inSquad && snapshot?.nationalTeam?.next?.date) {
+    return fixtureKey(snapshot.nationalTeam.next);
+  }
+  return '';
 }
 
 function evaluateFixtureRules(fixture, snapshot, { careerMatches = [], config, nextFixtureKey = '' }) {
@@ -327,12 +433,21 @@ function evaluateFixtureRules(fixture, snapshot, { careerMatches = [], config, n
     }
   }
 
-  // 4. Eliminatorias de copa (ventana <= 4 días)
-  const cup = detectCupKnockout(fixture, snapshot, careerMatches);
-  if (cup) {
-    reasons.push(cup.label);
-    reasonCodes.push(cup.code);
-    if (cup.major) major = true;
+  // 4. Eliminatorias de copa (club) o torneos oficiales de selección
+  if (fixture.isNational) {
+    const ntMatch = detectNationalTournamentMatch(fixture, careerMatches);
+    if (ntMatch) {
+      reasons.push(ntMatch.label);
+      reasonCodes.push(ntMatch.code);
+      if (ntMatch.major) major = true;
+    }
+  } else {
+    const cup = detectCupKnockout(fixture, snapshot, careerMatches);
+    if (cup) {
+      reasons.push(cup.label);
+      reasonCodes.push(cup.code);
+      if (cup.major) major = true;
+    }
   }
 
   return { reasons, reasonCodes, major };
@@ -349,6 +464,8 @@ function buildFrozenEntry(fixture, key, evalResult, config, gameDate) {
     competition: fixture.competition || '',
     competitionId: fixture.competitionId ?? null,
     round: fixture.round ?? null,
+    isNational: Boolean(fixture.isNational),
+    team: fixture.team || '',
     played: Boolean(fixture.played),
     score: fixture.score || null,
     reasons: evalResult.reasons,
@@ -371,7 +488,7 @@ function syncKeyFixtures(state, snapshot, { careerMatches = [], dataDir = null }
   }
   const seededDate = state.keyFixturesMeta?.seededDate || '';
   const config = loadCompetitionConfig(dataDir);
-  const fixtures = Array.isArray(snapshot?.fixtures) ? snapshot.fixtures : [];
+  const fixtures = allPlayerFixtures(snapshot, { includeUnplayedNt: false });
   const nextFixtureKey = findNextFixtureKey(snapshot);
 
   const newlyLocked = [];
@@ -384,6 +501,8 @@ function syncKeyFixtures(state, snapshot, { careerMatches = [], dataDir = null }
     if (existing) {
       // No sobrescribir multiplier/reasons congelados; solo actualizar estado jugado/marcador.
       existing.played = Boolean(f.played);
+      if (f.isNational && !existing.isNational) existing.isNational = true;
+      if (f.team && !existing.team) existing.team = f.team;
       if (f.score && !existing.score) existing.score = f.score;
       continue;
     }
@@ -415,7 +534,7 @@ function reEvaluateUpcomingKeyFixtures(state, snapshot, { careerMatches = [], da
   state.keyFixtures ||= {};
   const config = loadCompetitionConfig(dataDir);
   const today = snapshot?.gameDate || '';
-  const fixtures = Array.isArray(snapshot?.fixtures) ? snapshot.fixtures : [];
+  const fixtures = allPlayerFixtures(snapshot, { includeUnplayedNt: false });
   const nextFixtureKey = findNextFixtureKey(snapshot);
 
   for (const f of fixtures) {
@@ -446,7 +565,7 @@ function toggleKeyFixtureManual(state, snapshot, matchKey, { forceKey, reason = 
   const minRating = Number(config?.rules?.minRatingForMultiplier) || 6.0;
   const today = snapshot?.gameDate || new Date().toISOString().slice(0, 10);
 
-  const fixture = (snapshot?.fixtures || []).find((f) => fixtureKey(f) === matchKey) || null;
+  const fixture = allPlayerFixtures(snapshot, { includeUnplayedNt: true }).find((f) => fixtureKey(f) === matchKey) || null;
   const existing = state.keyFixtures[matchKey] || null;
   if (!fixture && !existing) throw new Error('Partido no encontrado en el calendario.');
 
@@ -468,6 +587,8 @@ function toggleKeyFixtureManual(state, snapshot, matchKey, { forceKey, reason = 
       competition: base.competition || '',
       competitionId: base.competitionId ?? null,
       round: base.round ?? null,
+      isNational: Boolean(base.isNational),
+      team: base.team || '',
       played: Boolean(base.played),
       score: base.score || null,
       reasons: prevReasons.length ? [...prevReasons, manualLabel] : [manualLabel],
@@ -488,6 +609,8 @@ function toggleKeyFixtureManual(state, snapshot, matchKey, { forceKey, reason = 
       competition: base.competition || '',
       competitionId: base.competitionId ?? null,
       round: base.round ?? null,
+      isNational: Boolean(base.isNational),
+      team: base.team || '',
       played: Boolean(base.played),
       score: base.score || null,
       reasons: [],
@@ -508,7 +631,7 @@ function getKeyFixtureView(state, snapshot, { dataDir = null } = {}) {
   const config = loadCompetitionConfig(dataDir);
   const today = snapshot?.gameDate || '';
   const kfMap = state?.keyFixtures || {};
-  const fixtures = Array.isArray(snapshot?.fixtures) ? snapshot.fixtures : [];
+  const fixtures = allPlayerFixtures(snapshot, { includeUnplayedNt: true });
 
   const upcomingFixtures = fixtures
     .filter((f) => !f.played && (!today || f.date >= today))
@@ -528,6 +651,8 @@ function getKeyFixtureView(state, snapshot, { dataDir = null } = {}) {
         round: f.round ?? null,
         venue: f.venue || null,
         odds: f.odds || null,
+        isNational: Boolean(f.isNational),
+        team: f.team || '',
         played: false,
         isKey: multiplier > 1,
         multiplier,

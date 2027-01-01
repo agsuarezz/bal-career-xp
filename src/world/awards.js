@@ -86,34 +86,47 @@ function seasonAwards(matches) {
   };
 }
 
-// Nouvelles récompenses de son championnat depuis la dernière synchro, retenues dans state.awards : la dernière journée
-// finie (s'il est dans l'équipe type ou meilleur joueur) et, la saison finie, ses trophées. Rend ce que l'édition doit
-// savoir : { round, season }, chacun null s'il n'y a rien de neuf.
-function awardsNews(state, { matches, season, competition, playerId, nameOf }) {
-  const aw = (state.awards ||= { last: null, rounds: [], seasons: {} });
+// Nouvelles récompenses d'un championnat ou tournoi depuis la dernière synchro, retenues dans state.awards :
+// - pour le championnat principal (`isMainLeague`): dernière journée finie et trophées de fin de saison (aw.seasons[season] + aw.byCompetition)
+// - pour les autres compétitions (coupes, tournois de sélection): trophées de fin de compétition dans aw.byCompetition[`${season}|${competition}`]
+function awardsNews(state, { matches, season, competition, playerId, nameOf, isMainLeague = true, isNational = false }) {
+  const aw = (state.awards ||= { last: null, rounds: [], seasons: {}, byCompetition: {} });
+  aw.byCompetition ||= {};
   const out = { round: null, season: null };
-  const t = teamOfRound(matches);
-  if (t && (aw.last?.season !== season || t.round > aw.last.round)) {
-    aw.last = { season, round: t.round };
-    const me = t.xi.find((p) => p.id === playerId);
-    const best = t.best?.id === playerId;
-    if (me || best) {
-      out.round = { competition, round: t.round, in_team: Boolean(me), player_of_the_round: best || undefined, his_rating: (me || t.best).rating };
-      aw.rounds = [...aw.rounds, { season, competition, round: t.round, inTeam: Boolean(me), best }].slice(-200);
+  if (isMainLeague) {
+    const t = teamOfRound(matches);
+    if (t && (aw.last?.season !== season || t.round > aw.last.round)) {
+      aw.last = { season, round: t.round };
+      const me = t.xi.find((p) => p.id === playerId);
+      const best = t.best?.id === playerId;
+      if (me || best) {
+        out.round = { competition, round: t.round, in_team: Boolean(me), player_of_the_round: best || undefined, his_rating: (me || t.best).rating };
+        aw.rounds = [...aw.rounds, { season, competition, round: t.round, inTeam: Boolean(me), best }].slice(-200);
+      }
     }
   }
   const s = seasonAwards(matches);
-  if (s && !aw.seasons[season]) {
+  const compKey = `${season}|${competition}`;
+  if (s && (!aw.byCompetition[compKey] || (isMainLeague && !aw.seasons[season]))) {
     const who = (a, value) => (a ? { name: nameOf(a.id) || null, club: a.club, ...value, me: a.id === playerId || undefined } : null);
     const won = ['bestPlayer', 'topScorer', 'topAssists', 'bestKeeper'].filter((k) => s[k]?.id === playerId);
     if (s.xi.some((p) => p.id === playerId)) won.push('xi');
-    aw.seasons[season] = {
+    const entry = {
+      season,
       competition,
+      isNational: Boolean(isNational),
       bestPlayer: who(s.bestPlayer, { avg: s.bestPlayer?.avg }), topScorer: who(s.topScorer, { goals: s.topScorer?.goals }),
       topAssists: who(s.topAssists, { assists: s.topAssists?.assists }), bestKeeper: who(s.bestKeeper, { avg: s.bestKeeper?.avg }),
       xi: s.xi.map((p) => nameOf(p.id)).filter(Boolean), won,
     };
-    out.season = aw.seasons[season];
+    if (!aw.byCompetition[compKey]) {
+      aw.byCompetition[compKey] = entry;
+      out.season = entry;
+    }
+    if (isMainLeague && !aw.seasons[season]) {
+      aw.seasons[season] = entry;
+      out.season = entry;
+    }
   }
   return out;
 }

@@ -164,7 +164,13 @@ function buildVisibleSnapshot(realSnapshot, simDate, pendingMatches = [], baseSn
   let nationalTeam = realSnapshot.nationalTeam || null;
   if (nationalTeam && Array.isArray(nationalTeam.fixtures)) {
     const nt = maskFixturesAndNext(nationalTeam.fixtures, simDate, pendingIds);
-    const ntStats = computeStatsFromFixtures(nt.masked).total;
+    const ntComputed = computeStatsFromFixtures(nt.masked);
+    const ntStats = ntComputed.total;
+    const ntByComp = {};
+    for (const row of ntComputed.byCompetition || []) {
+      const { competition, ...rest } = row;
+      ntByComp[competition] = rest;
+    }
     const baseNt = keepBasePoint && baseSnap.nationalTeam
       && ((nationalTeam.ref && baseSnap.nationalTeam.ref === nationalTeam.ref)
         || (!nationalTeam.ref && baseSnap.nationalTeam.name === nationalTeam.name))
@@ -172,9 +178,10 @@ function buildVisibleSnapshot(realSnapshot, simDate, pendingMatches = [], baseSn
       : null;
     nationalTeam = {
       ...nationalTeam,
-      ...(baseNt ? { inSquad: baseNt.inSquad, squad: baseNt.squad } : {}),
+      ...(baseNt ? { inSquad: baseNt.inSquad, squad: baseNt.squad, trophies: baseNt.trophies, participations: baseNt.participations } : { trophies: [], participations: [] }),
       fixtures: nt.masked,
       stats: ntStats,
+      byCompetition: ntByComp,
       last: nt.last,
       next: nt.next,
     };
